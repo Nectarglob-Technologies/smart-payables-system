@@ -1,0 +1,67 @@
+"""Application settings, read from environment variables and backend/.env."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "local"
+    app_version: str = "dev"
+    cors_origins: str = "http://localhost:5173"
+
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = "smart_payables"
+    db_app_user: str = "pay_app"
+    db_app_password: SecretStr = SecretStr("")
+    db_owner_user: str = "pay_owner"
+    db_owner_password: SecretStr = SecretStr("")
+
+    storage_backend: Literal["local"] = "local"
+    storage_local_root: Path = Path("storage")
+
+    ai_provider: Literal["fake"] = "fake"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def storage_root(self) -> Path:
+        """Storage folder; a relative path is taken as inside backend/."""
+        root = self.storage_local_root
+        return root if root.is_absolute() else BACKEND_DIR / root
+
+    def database_url(self, *, owner: bool = False) -> URL:
+        """Connection URL: pay_app for the app, pay_owner for migrations.
+
+        URL.create handles special characters in passwords safely.
+        """
+        user = self.db_owner_user if owner else self.db_app_user
+        secret = self.db_owner_password if owner else self.db_app_password
+        return URL.create(
+            "postgresql+psycopg",
+            username=user,
+            password=secret.get_secret_value() or None,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
