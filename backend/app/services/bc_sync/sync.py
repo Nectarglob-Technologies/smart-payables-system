@@ -1,0 +1,364 @@
+"""Runs the BC sync: one step per entity group, in dependency order.
+
+Each step is recorded in sync_run (succeeded / partial = done with warnings / failed). A step
+runs inside a savepoint: if it fails, its changes are undone, earlier steps stay, and later
+steps are skipped (they depend on it). "delta" reads only what changed since the stored
+cursor; "full" reads everything and also closes orders that BC no longer lists.
+"""
+
+import uuid
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.integrations.bc.base import BcClient, BcEntity, BcRecord
+from app.services.bc_sync import mapping
+from app.services.bc_sync import sql as q
+
+SyncMode = Literal["full", "delta"]
+MAX_WARNINGS_STORED = 50
+
+
+@dataclass(frozen=True)
+class BcConnection:
+    id: uuid.UUID
+    company_id: uuid.UUID
+    company_name: str
+    environment_name: str
+
+
+@dataclass
+class StepResult:
+    step: str
+    status: str = "succeeded"
+    records_read: int = 0
+    records_written: int = 0
+    warnings: list[str] = field(default_factory=list)
+    error: str | None = None
+
+
+@dataclass
+class SyncSummary:
+    mode: SyncMode
+    steps: list[StepResult]
+
+    @property
+    def ok(self) -> bool:
+        return all(s.status in ("succeeded", "partial") for s in self.steps)
+
+
+def load_connection(session: Session, tenant_code: str, company_name: str) -> BcConnection | None:
+    row = session.execute(
+        text(q.GET_CONNECTION), {"tenant_code": tenant_code, "company_name": company_name}
+    ).first()
+    if row is None:
+        return None
+    return BcConnection(
+        id=row.id,
+        company_id=row.company_id,
+        company_name=row.company_name,
+        environment_name=row.environment_name,
+    )
+
+
+class BcSync:
+    def __init__(
+        self,
+        session: Session,
+        client: BcClient,
+        connection: BcConnection,
+        *,
+        bank_hash_key: bytes,
+        commit: bool = True,
+    ) -> None:
+        self.session = session
+        self.client = client
+        self.connection = connection
+        self.bank_hash_key = bank_hash_key
+        self._commit_enabled = commit  # tests pass False and roll everything back
+
+    # (step name in sync_run, handler) in dependency order: vendors before their orders, etc.
+    def _steps(self) -> list[tuple[str, Callable[[StepResult, SyncMode], None]]]:
+        return [
+            ("gst_setup", self._sync_company_gst_registrations),
+            ("vendor", self._sync_vendors),
+            ("vendor_bank_account", self._sync_bank_accounts),
+            ("item", self._sync_items),
+            ("purchase_order", self._sync_purchase_orders),
+            ("goods_receipt", self._sync_goods_receipts),
+        ]
+
+    def run(self, mode: SyncMode = "delta") -> SyncSummary:
+        summary = SyncSummary(mode=mode, steps=[])
+        for step_name, handler in self._steps():
+            result = StepResult(step=step_name)
+            summary.steps.append(result)
+            run_id = self._scalar(
+                q.START_RUN,
+                connection_id=self.connection.id,
+                entity=step_name,
+                mode=mode,
+            )
+            try:
+                with self.session.begin_nested():
+                    handler(result, mode)
+                result.status = "partial" if result.warnings else "succeeded"
+            except Exception as exc:
+                result.status = "failed"
+                result.error = f"{type(exc).__name__}: {exc}"
+            self._finish_run(run_id, result)
+            if result.status == "failed":
+                self._exec(
+                    q.MARK_CONNECTION_ERROR,
+                    connection_id=self.connection.id,
+                    error=f"{step_name}: {result.error}"[:2000],
+                )
+                self._commit()
+                return summary
+            self._commit()
+        self._exec(q.MARK_CONNECTION_OK, connection_id=self.connection.id)
+        self._commit()
+        return summary
+
+    # ------------------------------------------------------------------ steps
+
+    def _sync_company_gst_registrations(self, result: StepResult, mode: SyncMode) -> None:
+        for record in self._fetch(BcEntity.COMPANY_GST_REGISTRATIONS, mode, result):
+            row, warnings = mapping.map_company_gst_registration(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            written = self._first(
+                q.UPSERT_COMPANY_GST_REGISTRATION, company_id=self.connection.company_id, **row
+            )
+            if written is None:
+                result.warnings.append(f"GSTIN {row['gstin']} belongs to another company: skipped")
+            else:
+                result.records_written += 1
+
+    def _sync_vendors(self, result: StepResult, mode: SyncMode) -> None:
+        for record in self._fetch(BcEntity.VENDORS, mode, result):
+            row, warnings = mapping.map_vendor(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            gstin, gstin_state = row.pop("gstin"), row.pop("gstin_state")
+            vendor = self._first(q.UPSERT_VENDOR, company_id=self.connection.company_id, **row)
+            if vendor is None:
+                raise RuntimeError(f"vendor {row['erp_no']} was not saved")
+            if gstin:
+                self._exec(
+                    q.UPSERT_VENDOR_GSTIN, vendor_id=vendor.id, gstin=gstin, state_code=gstin_state
+                )
+                self._exec(q.UNSET_OTHER_PRIMARY_GSTINS, vendor_id=vendor.id, gstin=gstin)
+            result.records_written += 1
+
+    def _sync_bank_accounts(self, result: StepResult, mode: SyncMode) -> None:
+        vendors = self._ids(q.VENDOR_IDS)
+        for record in self._fetch(BcEntity.VENDOR_BANK_ACCOUNTS, mode, result):
+            row, warnings = mapping.map_vendor_bank_account(record, self.bank_hash_key)
+            result.warnings += warnings
+            if row is None:
+                continue
+            vendor_no = row.pop("vendor_no")
+            vendor_id = vendors.get(vendor_no)
+            if vendor_id is None:
+                result.warnings.append(f"bank account for unknown vendor {vendor_no}: skipped")
+                continue
+            account = self._first(q.UPSERT_VENDOR_BANK_ACCOUNT, vendor_id=vendor_id, **row)
+            if account is None:
+                raise RuntimeError(f"bank account of vendor {vendor_no} was not saved")
+            replaced = self.session.execute(
+                text(q.DEACTIVATE_REPLACED_BANK_ACCOUNTS),
+                {"vendor_id": vendor_id, "erp_id": row["erp_id"], "keep_id": account.id},
+            ).all()
+            for old in replaced:
+                # A changed account in BC is a fraud signal; A4 turns this into an alert.
+                result.warnings.append(
+                    f"vendor {vendor_no}: bank account changed in BC "
+                    f"(…{old.account_last4} -> …{row['account_last4']})"
+                )
+            result.records_written += 1
+
+    def _sync_items(self, result: StepResult, mode: SyncMode) -> None:
+        for record in self._fetch(BcEntity.ITEMS, mode, result):
+            row, warnings = mapping.map_item(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            self._exec(q.UPSERT_ITEM, company_id=self.connection.company_id, **row)
+            result.records_written += 1
+
+    def _sync_purchase_orders(self, result: StepResult, mode: SyncMode) -> None:
+        vendors = self._ids(q.VENDOR_IDS)
+        seen: list[uuid.UUID] = []
+        for record in self._fetch(BcEntity.PURCHASE_ORDERS, mode, result):
+            row, warnings = mapping.map_purchase_order(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            seen.append(row["erp_id"])
+            vendor_no = row.pop("vendor_no")
+            vendor_id = vendors.get(vendor_no)
+            if vendor_id is None:
+                result.warnings.append(f"order {row['po_no']}: unknown vendor {vendor_no}, skipped")
+                continue
+            self._exec(
+                q.UPSERT_PURCHASE_ORDER,
+                company_id=self.connection.company_id,
+                vendor_id=vendor_id,
+                **row,
+            )
+            result.records_written += 1
+
+        orders = self._ids(q.ORDER_IDS)
+        items = self._ids(q.ITEM_IDS)
+        for record in self._fetch(BcEntity.PURCHASE_ORDER_LINES, mode, result):
+            row, warnings = mapping.map_purchase_order_line(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            po_no, item_no = row.pop("po_no"), row.pop("item_no")
+            order_id = orders.get(po_no)
+            if order_id is None:
+                result.warnings.append(
+                    f"line {row['erp_line_no']} of unknown order {po_no}: skipped"
+                )
+                continue
+            self._exec(
+                q.UPSERT_PURCHASE_ORDER_LINE,
+                purchase_order_id=order_id,
+                item_id=items.get(item_no) if item_no else None,
+                **row,
+            )
+            result.records_written += 1
+
+        if mode == "full":
+            closed = self.session.execute(
+                text(q.CLOSE_MISSING_ORDERS),
+                {"company_id": self.connection.company_id, "seen_ids": seen},
+            ).all()
+            if closed:
+                result.warnings.append(
+                    "closed orders no longer in BC: " + ", ".join(r.po_no for r in closed)
+                )
+
+    def _sync_goods_receipts(self, result: StepResult, mode: SyncMode) -> None:
+        vendors = self._ids(q.VENDOR_IDS)
+        orders = self._ids(q.ORDER_IDS)
+        for record in self._fetch(BcEntity.PURCHASE_RECEIPTS, mode, result):
+            row, warnings = mapping.map_purchase_receipt(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            vendor_no, po_no = row.pop("vendor_no"), row.pop("po_no")
+            vendor_id = vendors.get(vendor_no)
+            if vendor_id is None:
+                result.warnings.append(
+                    f"receipt {row['receipt_no']}: unknown vendor {vendor_no}, skipped"
+                )
+                continue
+            self._exec(
+                q.UPSERT_GOODS_RECEIPT,
+                company_id=self.connection.company_id,
+                vendor_id=vendor_id,
+                purchase_order_id=orders.get(po_no) if po_no else None,
+                **row,
+            )
+            result.records_written += 1
+
+        receipts = self._ids(q.RECEIPT_IDS)
+        items = self._ids(q.ITEM_IDS)
+        order_lines = {
+            (r.po_no, r.erp_line_no): r.id
+            for r in self.session.execute(
+                text(q.ORDER_LINE_IDS), {"company_id": self.connection.company_id}
+            )
+        }
+        for record in self._fetch(BcEntity.PURCHASE_RECEIPT_LINES, mode, result):
+            row, warnings = mapping.map_purchase_receipt_line(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            receipt_no, po_no, po_line_no, item_no = (
+                row.pop("receipt_no"),
+                row.pop("po_no"),
+                row.pop("po_line_no"),
+                row.pop("item_no"),
+            )
+            receipt_id = receipts.get(receipt_no)
+            if receipt_id is None:
+                result.warnings.append(f"line of unknown receipt {receipt_no}: skipped")
+                continue
+            self._exec(
+                q.UPSERT_GOODS_RECEIPT_LINE,
+                goods_receipt_id=receipt_id,
+                purchase_order_line_id=order_lines.get((po_no, po_line_no)),
+                item_id=items.get(item_no) if item_no else None,
+                **row,
+            )
+            result.records_written += 1
+
+    # ------------------------------------------------------------------ fetching and cursors
+
+    def _fetch(self, entity: BcEntity, mode: SyncMode, result: StepResult) -> list[BcRecord]:
+        """Reads an entity (all, or changes since the cursor) and moves its cursor forward.
+
+        The cursor is written inside the step's savepoint, so a failed step keeps the old one.
+        """
+        since = self._scalar(q.GET_CURSOR, connection_id=self.connection.id, entity=entity.value)
+        records = list(self.client.fetch(entity, since if mode == "delta" else None))
+        result.records_read += len(records)
+        newest = _newest(records)
+        if newest is not None:
+            self._exec(
+                q.SET_CURSOR,
+                connection_id=self.connection.id,
+                entity=entity.value,
+                cursor_value=mapping.cursor_text(newest),
+            )
+        return records
+
+    # ------------------------------------------------------------------ small helpers
+
+    def _ids(self, statement: str) -> dict[str, uuid.UUID]:
+        rows = self.session.execute(text(statement), {"company_id": self.connection.company_id})
+        return {str(r[0]): r[1] for r in rows}
+
+    def _exec(self, statement: str, **params: Any) -> None:
+        self.session.execute(text(statement), params)
+
+    def _first(self, statement: str, **params: Any) -> Any:
+        return self.session.execute(text(statement), params).first()
+
+    def _scalar(self, statement: str, **params: Any) -> Any:
+        return self.session.execute(text(statement), params).scalar()
+
+    def _finish_run(self, run_id: uuid.UUID, result: StepResult) -> None:
+        details = result.error or "\n".join(result.warnings[:MAX_WARNINGS_STORED]) or None
+        if result.warnings[MAX_WARNINGS_STORED:]:
+            details = f"{details}\n… and {len(result.warnings) - MAX_WARNINGS_STORED} more"
+        self._exec(
+            q.FINISH_RUN,
+            run_id=run_id,
+            status=result.status,
+            records_read=result.records_read,
+            records_written=result.records_written,
+            error=details,
+        )
+
+    def _commit(self) -> None:
+        if self._commit_enabled:
+            self.session.commit()
+        else:
+            self.session.flush()
+
+
+def _newest(records: Iterable[BcRecord]) -> datetime | None:
+    moments = [mapping.bc_datetime(r.get("lastModifiedDateTime")) for r in records]
+    valid = [m for m in moments if m is not None]
+    return max(valid) if valid else None

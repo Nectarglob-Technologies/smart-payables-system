@@ -1,0 +1,30 @@
+{
+  "id": "140a3378-9f03-4255-bc8e-1562c8d4fd6f",
+  "name": "Smart Payables Test Data",
+  "publisher": "Smart Payables",
+  "version": "1.0.0.0",
+  "brief": "Creates sample vendors, items, purchase orders and receipts for Smart Payables development. Sandbox only.",
+  "description": "Development helper. Never install in a production environment.",
+  "privacyStatement": "",
+  "EULA": "",
+  "help": "",
+  "url": "",
+  "logo": "",
+  "dependencies": [],
+  "screenshots": [],
+  "platform": "25.0.0.0",
+  "application": "25.0.0.0",
+  "runtime": "14.0",
+  "target": "Cloud",
+  "idRanges": [
+    {
+      "from": 50100,
+      "to": 50119
+    }
+  ],
+  "resourceExposurePolicy": {
+    "allowDebugging": true,
+    "allowDownloadingSource": true,
+    "includeSourceInSymbolFile": true
+  }
+}

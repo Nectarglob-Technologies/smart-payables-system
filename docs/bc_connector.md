@@ -1,0 +1,58 @@
+# Smart Payables Connector (BC extension)
+
+`bc-extension\` is the part of Smart Payables that runs **inside** Business Central. It
+publishes eight **read-only** APIs that the backend sync reads (fields: `docs\bc_api_contract.md`).
+It contains no business logic and never changes data. Customers will install this extension;
+`bc-test-data\` is for development only.
+
+| API (entity set) | BC table | Page |
+|---|---|---|
+| `companyGstRegistrations` | GST Registration Nos. (India) | 50120 |
+| `vendors` | Vendor | 50121 |
+| `vendorBankAccounts` | Vendor Bank Account | 50122 |
+| `items` | Item | 50123 |
+| `purchaseOrders` | Purchase Header (orders) | 50124 |
+| `purchaseOrderLines` | Purchase Line (orders) | 50125 |
+| `purchaseReceipts` | Purch. Rcpt. Header | 50126 |
+| `purchaseReceiptLines` | Purch. Rcpt. Line | 50127 |
+
+Address: `https://api.businesscentral.dynamics.com/v2.0/{tenant}/BC-Project2-Dev/api/smartpayables/ap/v1.0/companies({companyId})/{entity set}`
+
+**India fields are read by name** (GST Registration No., P.A.N. No., HSN/SAC Code, GST Group
+Code, GST Vendor Type, State Code, and the GST Registration Nos. table), so the extension needs
+no dependency on Microsoft's India apps. A field with a different name in your BC version comes
+back **empty** rather than failing; `scripts\bc_check.ps1` then shows it. Once symbols are
+downloaded, these can become direct references.
+
+## Publish it
+
+Needs the **SUPER** permission set in `BC-Project2-Dev` (or extension management rights).
+
+1. VS Code → **File → Open Folder…** → `C:\Projects\smart-payables-system\bc-extension`.
+2. `Ctrl+Shift+P` → **AL: Download symbols** (add `"tenant": "yourdomain.onmicrosoft.com"` to
+   `.vscode\launch.json` if the environment isn't found).
+3. **F5**. Compile errors: copy the full text of the **Problems** panel and send it to the team.
+
+Check in BC: search **Extension Management**: *Smart Payables Connector* is listed as installed.
+
+## Give the backend's app access
+
+On BC's **Microsoft Entra Applications** page, open the backend's app (see
+`docs\bc_connect_sandbox.md`) and add these **User Permission Sets**, company
+`Smart Payables Test Co`:
+
+| Permission set | Why |
+|---|---|
+| `SP CONNECTOR READ` | The eight APIs and the tables they read |
+| `D365 READ` | Read access to the India GST tables, which this extension doesn't name |
+
+## Test it
+
+```powershell
+scripts\bc_check.ps1
+```
+
+Every line should say `OK` with the test data counts: 2 GST registrations, 3 vendors, 3 bank
+accounts, 4 items, 4 orders, 5 order lines, 4 receipts, 5 receipt lines. `FAIL` and `WARN` lines
+say what's wrong (login, permission, missing extension, or a field the contract expects).
+Then run `scripts\sync_bc.ps1 -Full`.

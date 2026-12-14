@@ -1,0 +1,30 @@
+{
+  "id": "626e57b0-f68f-4619-ac9f-d0d7fcf03148",
+  "name": "Smart Payables Connector",
+  "publisher": "Smart Payables",
+  "version": "1.0.0.0",
+  "brief": "Read-only APIs that let Smart Payables read vendors, items, purchase orders and receipts.",
+  "description": "Publishes read-only API pages for the Smart Payables backend. Contains no business logic and never changes data.",
+  "privacyStatement": "",
+  "EULA": "",
+  "help": "",
+  "url": "",
+  "logo": "",
+  "dependencies": [],
+  "screenshots": [],
+  "platform": "25.0.0.0",
+  "application": "25.0.0.0",
+  "runtime": "14.0",
+  "target": "Cloud",
+  "idRanges": [
+    {
+      "from": 50120,
+      "to": 50149
+    }
+  ],
+  "resourceExposurePolicy": {
+    "allowDebugging": true,
+    "allowDownloadingSource": true,
+    "includeSourceInSymbolFile": true
+  }
+}

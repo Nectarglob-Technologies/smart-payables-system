@@ -15,8 +15,8 @@ class FakeInvoiceExtractor:
             raise ValueError("Empty file")
         return ExtractedInvoice(
             vendor_name="Apex Steel Supplies",
-            vendor_gstin="24AAACA5678M1Z9",
-            buyer_gstin="27AABCS1234K1Z2",
+            vendor_gstin="24AAACA5678M1ZD",
+            buyer_gstin="27AABCS1234K1ZG",
             invoice_no="INV/2026/778",
             invoice_date="2026-11-12",
             po_reference="PO-1001",

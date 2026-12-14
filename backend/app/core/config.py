@@ -35,6 +35,33 @@ class Settings(BaseSettings):
 
     ai_provider: Literal["fake"] = "fake"
 
+    # Which of our own companies this installation works for (created by scripts\seed_local.ps1)
+    sp_tenant_code: str = "local"
+    sp_company_name: str = "Smart Payables Test Co"
+
+    # Business Central: "fake" = built-in test data, "sandbox" = a real BC environment
+    bc_mode: Literal["fake", "sandbox"] = "fake"
+    bc_tenant_id: str = ""
+    bc_environment: str = "BC-Project2-Dev"
+    bc_company_name: str = "Smart Payables Test Co"
+    bc_client_id: str = ""
+    bc_client_secret: SecretStr = SecretStr("")
+    bc_api_publisher: str = "smartpayables"
+    bc_api_group: str = "ap"
+    bc_api_version: str = "v1.0"
+
+    # Secret key for bank account fingerprints. Set ONCE and never change it: a new key makes
+    # every stored fingerprint unrecognisable. Empty is allowed only when APP_ENV=local.
+    bank_hash_key: SecretStr = SecretStr("")
+
+    def bank_hash_key_bytes(self) -> bytes:
+        key = self.bank_hash_key.get_secret_value()
+        if key:
+            return key.encode("utf-8")
+        if self.app_env == "local":
+            return b"local-development-only"
+        raise ValueError("BANK_HASH_KEY must be set outside local development")
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
