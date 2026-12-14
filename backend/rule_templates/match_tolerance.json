@@ -1,0 +1,93 @@
+{
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "table",
+      "type": "decisionTableNode",
+      "name": "Match tolerance",
+      "position": {
+        "x": 360,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          {
+            "id": "in_varianceType",
+            "name": "Variance type",
+            "field": "varianceType"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out_tolerancePct",
+            "name": "Tolerance (%)",
+            "field": "tolerancePct"
+          },
+          {
+            "id": "out_toleranceAmount",
+            "name": "Max amount (INR)",
+            "field": "toleranceAmount"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "in_varianceType": "\"price\"",
+            "out_tolerancePct": "2",
+            "out_toleranceAmount": "5000"
+          },
+          {
+            "_id": "r2",
+            "in_varianceType": "\"quantity\"",
+            "out_tolerancePct": "0",
+            "out_toleranceAmount": "0"
+          },
+          {
+            "_id": "r3",
+            "in_varianceType": "\"tax_rate\"",
+            "out_tolerancePct": "0",
+            "out_toleranceAmount": "0"
+          },
+          {
+            "_id": "r4",
+            "in_varianceType": "",
+            "out_tolerancePct": "0",
+            "out_toleranceAmount": "0"
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 760,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "table",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "table",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}

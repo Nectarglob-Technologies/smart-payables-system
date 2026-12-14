@@ -1,28 +1,86 @@
-import { useState } from "react";
-import { Tab, TabList, Title1 } from "@fluentui/react-components";
+import { useCallback, useEffect, useState } from "react";
+import { Caption1, Tab, TabList, Title1 } from "@fluentui/react-components";
+import { ApiError, getJson, hasRole, Me } from "./api";
 import HealthPanel from "./HealthPanel";
+import InvoicesPanel from "./InvoicesPanel";
+import ExceptionsPanel from "./ExceptionsPanel";
+import ApprovalsPanel from "./ApprovalsPanel";
+import DebitNotesPanel from "./DebitNotesPanel";
 import BcSyncPanel from "./BcSyncPanel";
 import VendorsPanel from "./VendorsPanel";
 import OrdersPanel from "./OrdersPanel";
+import JobsPanel from "./JobsPanel";
+import ActivityPanel from "./ActivityPanel";
+import RulesPanel from "./RulesPanel";
+import ItcPanel from "./ItcPanel";
+import MsmePanel from "./MsmePanel";
+import AttentionBadge from "./AttentionBadge";
+import UserSwitcher from "./UserSwitcher";
 
-type TabId = "health" | "sync" | "vendors" | "orders";
+type TabId = "invoices" | "exceptions" | "approvals" | "debitnotes" | "itc" | "msme" | "health" | "sync" | "vendors" | "orders" | "jobs" | "activity" | "rules";
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>("health");
+  const [tab, setTab] = useState<TabId>("invoices");
+  const [me, setMe] = useState<Me | null>(null);
+  const [meError, setMeError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0); // bumps when the user changes: panels reload
+
+  const loadMe = useCallback(() => {
+    getJson<Me>("/api/v1/me")
+      .then((m) => {
+        setMe(m);
+        setMeError(null);
+      })
+      .catch((e: ApiError) => {
+        setMe(null);
+        setMeError(e.message);
+      });
+  }, []);
+
+  useEffect(loadMe, [loadMe, version]);
+
+  const canSeeActivity = hasRole(me, "ap_manager", "finance_head");
 
   return (
     <main style={{ padding: 48, display: "flex", flexDirection: "column", gap: 24 }}>
-      <Title1>Smart Payables</Title1>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <Title1>Smart Payables</Title1>
+        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <AttentionBadge key={version} onOpen={setTab} />
+          <UserSwitcher me={me} onChange={() => setVersion((v) => v + 1)} />
+        </div>
+      </div>
+      {meError && <Caption1>Sign-in: {meError}</Caption1>}
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(data.value as TabId)}>
+        <Tab value="invoices">Invoices</Tab>
+        <Tab value="exceptions">Exceptions</Tab>
+        <Tab value="approvals">Approvals</Tab>
+        <Tab value="debitnotes">Debit notes</Tab>
+        <Tab value="itc">ITC (GSTR-2B)</Tab>
+        <Tab value="msme">MSME</Tab>
         <Tab value="health">Health</Tab>
         <Tab value="sync">BC sync</Tab>
         <Tab value="vendors">Vendors</Tab>
         <Tab value="orders">Purchase orders</Tab>
+        <Tab value="jobs">Jobs</Tab>
+        {canSeeActivity && <Tab value="activity">Activity</Tab>}
+        <Tab value="rules">Rules</Tab>
       </TabList>
-      {tab === "health" && <HealthPanel />}
-      {tab === "sync" && <BcSyncPanel />}
-      {tab === "vendors" && <VendorsPanel />}
-      {tab === "orders" && <OrdersPanel />}
+      <div key={version}>
+        {tab === "invoices" && <InvoicesPanel me={me} />}
+        {tab === "exceptions" && <ExceptionsPanel me={me} />}
+        {tab === "approvals" && <ApprovalsPanel me={me} />}
+        {tab === "debitnotes" && <DebitNotesPanel me={me} />}
+        {tab === "itc" && <ItcPanel me={me} />}
+        {tab === "msme" && <MsmePanel />}
+        {tab === "health" && <HealthPanel />}
+        {tab === "sync" && <BcSyncPanel />}
+        {tab === "vendors" && <VendorsPanel />}
+        {tab === "orders" && <OrdersPanel />}
+        {tab === "jobs" && <JobsPanel me={me} />}
+        {tab === "activity" && canSeeActivity && <ActivityPanel />}
+        {tab === "rules" && <RulesPanel />}
+      </div>
     </main>
   );
 }

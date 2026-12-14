@@ -20,6 +20,10 @@ interface Vendor {
   ifsc: string | null;
   is_blocked: boolean;
   synced_at: string;
+  msme_category: string;
+  msme_activity: string | null;
+  udyam_no: string | null;
+  payment_terms_days: number | null;
 }
 
 export default function VendorsPanel() {
@@ -50,6 +54,8 @@ export default function VendorsPanel() {
           <TableHeaderCell>GSTIN</TableHeaderCell>
           <TableHeaderCell>PAN</TableHeaderCell>
           <TableHeaderCell>Verified bank account</TableHeaderCell>
+          <TableHeaderCell>MSME</TableHeaderCell>
+          <TableHeaderCell>Terms</TableHeaderCell>
           <TableHeaderCell>Blocked</TableHeaderCell>
           <TableHeaderCell>Synced</TableHeaderCell>
         </TableRow>
@@ -62,6 +68,11 @@ export default function VendorsPanel() {
             <TableCell>{v.gstin ?? "—"}</TableCell>
             <TableCell>{v.pan ?? "—"}</TableCell>
             <TableCell>{v.bank_account_last4 ? `…${v.bank_account_last4} (${v.ifsc})` : "—"}</TableCell>
+            <TableCell>
+              {v.msme_category === "none" ? "—" : `${v.msme_category}${v.msme_activity ? `, ${v.msme_activity}` : ""}`}
+              {v.udyam_no && <div style={{ fontSize: 11, color: "#666" }}>{v.udyam_no}</div>}
+            </TableCell>
+            <TableCell>{v.payment_terms_days ? `${v.payment_terms_days} days` : "—"}</TableCell>
             <TableCell>{v.is_blocked ? "Yes" : "No"}</TableCell>
             <TableCell>{formatDateTime(v.synced_at)}</TableCell>
           </TableRow>

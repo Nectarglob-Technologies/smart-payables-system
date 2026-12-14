@@ -24,3 +24,9 @@ frontend/dist/
 Thumbs.db
 .DS_Store
 *.log
+
+# Business Central (AL) build output and downloaded symbols
+bc-*/.alpackages/
+bc-*/.snapshots/
+bc-*/*.app
+bc-*/.vscode/rad.json

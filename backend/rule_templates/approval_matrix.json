@@ -1,0 +1,111 @@
+{
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "table",
+      "type": "decisionTableNode",
+      "name": "Approval matrix",
+      "position": {
+        "x": 360,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          {
+            "id": "in_subjectType",
+            "name": "Document",
+            "field": "subjectType"
+          },
+          {
+            "id": "in_cleanMatch",
+            "name": "Clean match",
+            "field": "cleanMatch"
+          },
+          {
+            "id": "in_amount",
+            "name": "Amount (INR)",
+            "field": "amount"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out_approverRole",
+            "name": "Approver role",
+            "field": "approverRole"
+          },
+          {
+            "id": "out_label",
+            "name": "Explanation",
+            "field": "label"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "in_subjectType": "\"invoice\"",
+            "in_cleanMatch": "true",
+            "in_amount": "< 100000",
+            "out_approverRole": "\"auto\"",
+            "out_label": "\"Auto-approved: clean match under 1 lakh\""
+          },
+          {
+            "_id": "r2",
+            "in_subjectType": "\"invoice\"",
+            "in_cleanMatch": "",
+            "in_amount": "< 1000000",
+            "out_approverRole": "\"approver\"",
+            "out_label": "\"Department head: under 10 lakh\""
+          },
+          {
+            "_id": "r3",
+            "in_subjectType": "\"invoice\"",
+            "in_cleanMatch": "",
+            "in_amount": ">= 1000000",
+            "out_approverRole": "\"finance_head\"",
+            "out_label": "\"Finance head: 10 lakh and above\""
+          },
+          {
+            "_id": "r4",
+            "in_subjectType": "\"debit_note\"",
+            "in_cleanMatch": "",
+            "in_amount": "",
+            "out_approverRole": "\"ap_manager\"",
+            "out_label": "\"AP manager approves debit notes (four eyes: purchase decided it)\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 760,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "table",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "table",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}

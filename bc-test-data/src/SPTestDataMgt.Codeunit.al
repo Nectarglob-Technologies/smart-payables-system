@@ -6,42 +6,19 @@ codeunit 50100 "SP Test Data Mgt."
     // The India GST fields (GST Registration No., State Code, HSN/SAC Code, ...) belong to the
     // India localization apps. To avoid a compile-time dependency on those apps, they are set by
     // field NAME at runtime. A name that doesn't exist in your version is reported, not fatal.
-    //
-    // Version 2: adds "Prepare company" (location SP-PUNE with its GST registration and inventory
-    // posting setup, GST Setup tax type), puts every test order on location SP-PUNE so BC India
-    // calculates GST, and fixes the vendor field order (GSTIN before GST Vendor Type).
 
     var
         Log: TextBuilder;
         Warnings: Integer;
         TemplateVendor: Record Vendor;
         TemplateItem: Record Item;
-        // ---- Codes from docs/bc_gst_setup_checklist.md: edit here if your sandbox uses others ----
+        // ---- Codes from docs\bc_gst_setup_checklist.md: edit here if your sandbox uses others ----
         StateGujaratTxt: Label 'GJ', Locked = true;
         StateMaharashtraTxt: Label 'MH', Locked = true;
         StateKarnatakaTxt: Label 'KA', Locked = true;
         GstGroupGoodsTxt: Label 'SP-G18', Locked = true;
         GstGroupServicesTxt: Label 'SP-S18', Locked = true;
         OrderTagPrefixTxt: Label 'SP-TEST-', Locked = true;
-        LocationPuneTxt: Label 'SP-PUNE', Locked = true;
-        CompanyGstinMhTxt: Label '27AABCS1234K1ZG', Locked = true;
-        GstTaxTypeTxt: Label 'GST', Locked = true;
-
-    // ---------------------------------------------------------------- public
-
-    procedure PrepareCompany(): Text
-    begin
-        StartLog();
-        EnsureNotProduction();
-        AddLine('Preparing company ' + CompanyName() + ':');
-        DoPrepareCompany();
-        AddLine('');
-        if Warnings = 0 then
-            AddLine('Company prepared, no warnings.')
-        else
-            AddLine(StrSubstNo('Done with %1 warning(s): send this text to the Smart Payables team.', Warnings));
-        exit(Log.ToText());
-    end;
 
     procedure CheckPrerequisites(): Text
     begin
@@ -63,11 +40,9 @@ codeunit 50100 "SP Test Data Mgt."
         CheckRecordByName('HSN/SAC', 'GST Group Code', GstGroupGoodsTxt, 'Code', '7208');
         CheckRecordByName('HSN/SAC', 'GST Group Code', GstGroupGoodsTxt, 'Code', '7318');
         CheckRecordByName('HSN/SAC', 'GST Group Code', GstGroupServicesTxt, 'Code', '998313');
-        CheckRecordByName('GST Registration Nos.', 'Code', CompanyGstinMhTxt, '', '');
 
         CheckCompanyGstin();
         CheckManualNumbers();
-        CheckLocationAndGstSetup();
 
         if FindTemplates() then
             AddLine(StrSubstNo('OK  posting groups will be copied from vendor %1 and item %2', TemplateVendor."No.", TemplateItem."No."));
@@ -76,7 +51,7 @@ codeunit 50100 "SP Test Data Mgt."
         if Warnings = 0 then
             AddLine('All prerequisites found. You can run "Create test data".')
         else
-            AddLine(StrSubstNo('%1 problem(s) found. Fix them (see docs/bc_gst_setup_checklist.md), then check again.', Warnings));
+            AddLine(StrSubstNo('%1 problem(s) found. Fix them (see docs\bc_gst_setup_checklist.md), then check again.', Warnings));
         exit(Log.ToText());
     end;
 
@@ -89,9 +64,6 @@ codeunit 50100 "SP Test Data Mgt."
         if not FindTemplates() then
             Error('No existing vendor or item to copy posting groups from. Run "Check prerequisites" first.');
         AddLine('Creating Smart Payables test data in company ' + CompanyName() + ':');
-
-        // Location, posting setup and GST Setup first: the orders below need them.
-        DoPrepareCompany();
 
         // Vendors (fictional; GSTINs have valid check digits but must never be sent to a live GST lookup)
         CreateVendor('SP-V001', 'Apex Steel Supplies', 'Ahmedabad', StateGujaratTxt, 'AAACA5678M', '24AAACA5678M1ZD');
@@ -132,96 +104,11 @@ codeunit 50100 "SP Test Data Mgt."
         AddLine('');
         ListOrders();
         AddLine('');
-        AddLine('Check GST: open order SP-TEST-B, Statistics. Expected GST Amount 1,080.00 (CGST 540 + SGST 540).');
         if Warnings = 0 then
             AddLine('Done, no warnings.')
         else
             AddLine(StrSubstNo('Done with %1 warning(s): send this text to the Smart Payables team.', Warnings));
         exit(Log.ToText());
-    end;
-
-    // ---------------------------------------------------------------- company preparation
-
-    local procedure DoPrepareCompany()
-    begin
-        EnsureLocation();
-        EnsureInventoryPostingSetup();
-        EnsureGstSetupTaxType();
-    end;
-
-    local procedure EnsureLocation()
-    var
-        Location: Record Location;
-        RecRef: RecordRef;
-    begin
-        if not Location.Get(LocationPuneTxt) then begin
-            Location.Init();
-            Location.Code := LocationPuneTxt;
-            Location.Name := 'Pune warehouse (Smart Payables test)';
-            Location.Insert(true);
-            AddLine('OK  location ' + LocationPuneTxt + ' created');
-        end else
-            AddLine('--  location ' + LocationPuneTxt + ' already exists');
-
-        // Buyer GST details: state first, then the GSTIN (BC checks the GSTIN against the state).
-        Location.Get(LocationPuneTxt);
-        RecRef.GetTable(Location);
-        if FieldValueByName(RecRef, 'State Code') <> StateMaharashtraTxt then
-            SetFieldByName(RecRef, 'State Code', StateMaharashtraTxt, false);
-        if FieldValueByName(RecRef, 'GST Registration No.') <> CompanyGstinMhTxt then
-            SetFieldByName(RecRef, 'GST Registration No.', CompanyGstinMhTxt, false);
-        RecRef.Modify(true);
-        AddLine('OK  location ' + LocationPuneTxt + ': state ' + FieldValueByName(RecRef, 'State Code') +
-            ', GSTIN ' + FieldValueByName(RecRef, 'GST Registration No.'));
-    end;
-
-    // Copies every inventory posting setup row of the blank location to SP-PUNE (same accounts).
-    local procedure EnsureInventoryPostingSetup()
-    var
-        BlankSetup: Record "Inventory Posting Setup";
-        NewSetup: Record "Inventory Posting Setup";
-        Created: Integer;
-    begin
-        BlankSetup.SetRange("Location Code", '');
-        if not BlankSetup.FindSet() then begin
-            AddWarning('Inventory Posting Setup has no rows without a location to copy from');
-            exit;
-        end;
-        repeat
-            if not NewSetup.Get(LocationPuneTxt, BlankSetup."Invt. Posting Group Code") then begin
-                NewSetup.Init();
-                NewSetup.TransferFields(BlankSetup);
-                NewSetup."Location Code" := LocationPuneTxt;
-                NewSetup.Insert(true);
-                Created += 1;
-            end;
-        until BlankSetup.Next() = 0;
-        AddLine(StrSubstNo('OK  inventory posting setup for %1: %2 row(s) added, copied from the rows without a location', LocationPuneTxt, Created));
-    end;
-
-    local procedure EnsureGstSetupTaxType()
-    var
-        RecRef: RecordRef;
-        TableNo: Integer;
-    begin
-        TableNo := FindTableNo('GST Setup');
-        if TableNo = 0 then begin
-            AddWarning('table "GST Setup" not found: is this the India localization?');
-            exit;
-        end;
-        RecRef.Open(TableNo);
-        if not RecRef.FindFirst() then begin
-            RecRef.Init();
-            RecRef.Insert(true);
-        end;
-        if FieldValueByName(RecRef, 'GST Tax Type') = '' then begin
-            if SetFieldByName(RecRef, 'GST Tax Type', GstTaxTypeTxt, false) then begin
-                RecRef.Modify(true);
-                AddLine('OK  GST Setup: GST Tax Type set to ' + GstTaxTypeTxt);
-            end;
-        end else
-            AddLine('OK  GST Setup: GST Tax Type is ' + FieldValueByName(RecRef, 'GST Tax Type'));
-        RecRef.Close();
     end;
 
     // ---------------------------------------------------------------- creation
@@ -248,12 +135,12 @@ codeunit 50100 "SP Test Data Mgt."
             Vendor.Validate("Payment Terms Code", TemplateVendor."Payment Terms Code");
         Vendor.Modify(true);
 
-        // India fields, in the order BC validates them: state and PAN, then the GSTIN, then the vendor type.
+        // India fields, in the order BC validates them: state and PAN before the GSTIN.
         RecRef.GetTable(Vendor);
         SetFieldByName(RecRef, 'State Code', StateCode, false);
         SetFieldByName(RecRef, 'P.A.N. No.', Pan, false);
-        SetFieldByName(RecRef, 'GST Registration No.', Gstin, false);
         SetFieldByName(RecRef, 'GST Vendor Type', 'Registered', false);
+        SetFieldByName(RecRef, 'GST Registration No.', Gstin, false);
         RecRef.Modify(true);
         AddLine('OK  vendor ' + No + ' ' + VendorName + ' (' + Gstin + ')');
     end;
@@ -336,11 +223,9 @@ codeunit 50100 "SP Test Data Mgt."
         PurchaseHeader."No." := '';
         PurchaseHeader.Insert(true);
         PurchaseHeader.Validate("Buy-from Vendor No.", VendorNo);
-        // The location gives BC India the buyer's state and GSTIN, which it needs to calculate GST.
-        PurchaseHeader.Validate("Location Code", LocationPuneTxt);
         PurchaseHeader.Validate("Vendor Order No.", OrderTagPrefixTxt + Scenario);
         PurchaseHeader.Modify(true);
-        AddLine('OK  scenario ' + Scenario + ': order ' + PurchaseHeader."No." + ' for vendor ' + VendorNo + ' at location ' + LocationPuneTxt);
+        AddLine('OK  scenario ' + Scenario + ': order ' + PurchaseHeader."No." + ' for vendor ' + VendorNo);
         exit(true);
     end;
 
@@ -354,7 +239,6 @@ codeunit 50100 "SP Test Data Mgt."
         PurchaseLine."Line No." := LineNo;
         PurchaseLine.Validate(Type, PurchaseLine.Type::Item);
         PurchaseLine.Validate("No.", ItemNo);
-        PurchaseLine.Validate("Location Code", PurchaseHeader."Location Code");
         PurchaseLine.Validate(Quantity, Qty);
         PurchaseLine.Validate("Direct Unit Cost", UnitCost);
         PurchaseLine.Insert(true);
@@ -417,7 +301,7 @@ codeunit 50100 "SP Test Data Mgt."
         PurchaseHeader.SetFilter("Vendor Order No.", OrderTagPrefixTxt + '*');
         if PurchaseHeader.FindSet() then
             repeat
-                AddLine('    ' + PurchaseHeader."No." + ' = ' + PurchaseHeader."Vendor Order No." + ' (location ' + PurchaseHeader."Location Code" + ')');
+                AddLine('    ' + PurchaseHeader."No." + ' = ' + PurchaseHeader."Vendor Order No.");
             until PurchaseHeader.Next() = 0;
     end;
 
@@ -451,35 +335,6 @@ codeunit 50100 "SP Test Data Mgt."
             exit(false);
         end;
         exit(true);
-    end;
-
-    // Location and GST Setup are created by "Prepare company" (and by "Create test data"),
-    // so a missing one is reported as information, not as a problem.
-    local procedure CheckLocationAndGstSetup()
-    var
-        Location: Record Location;
-        RecRef: RecordRef;
-        TableNo: Integer;
-    begin
-        if Location.Get(LocationPuneTxt) then begin
-            RecRef.GetTable(Location);
-            AddLine('OK  location ' + LocationPuneTxt + ' (state ' + FieldValueByName(RecRef, 'State Code') +
-                ', GSTIN ' + FieldValueByName(RecRef, 'GST Registration No.') + ')');
-        end else
-            AddLine('--  location ' + LocationPuneTxt + ' not found: "Create test data" will create it');
-
-        TableNo := FindTableNo('GST Setup');
-        if TableNo = 0 then begin
-            AddWarning('table "GST Setup" not found: is this the India localization?');
-            exit;
-        end;
-        Clear(RecRef);
-        RecRef.Open(TableNo);
-        if RecRef.FindFirst() and (FieldValueByName(RecRef, 'GST Tax Type') <> '') then
-            AddLine('OK  GST Setup: GST Tax Type is ' + FieldValueByName(RecRef, 'GST Tax Type'))
-        else
-            AddLine('--  GST Setup: GST Tax Type is empty: "Create test data" will set it to ' + GstTaxTypeTxt);
-        RecRef.Close();
     end;
 
     local procedure CheckUnitOfMeasure(UnitOfMeasureCode: Code[10])
@@ -590,16 +445,6 @@ codeunit 50100 "SP Test Data Mgt."
                 exit(true);
         end;
         exit(false);
-    end;
-
-    // Returns a field's value as text, or '' if the field doesn't exist.
-    local procedure FieldValueByName(var RecRef: RecordRef; FieldName: Text): Text
-    var
-        FldRef: FieldRef;
-    begin
-        if not FindFieldByName(RecRef, FieldName, FldRef) then
-            exit('');
-        exit(Format(FldRef.Value()));
     end;
 
     local procedure SetFilterByName(var RecRef: RecordRef; FieldName: Text; Value: Text): Boolean

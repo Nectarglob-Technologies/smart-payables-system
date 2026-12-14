@@ -90,6 +90,7 @@ class BcSync:
             ("item", self._sync_items),
             ("purchase_order", self._sync_purchase_orders),
             ("goods_receipt", self._sync_goods_receipts),
+            ("vendor_ledger", self._sync_payments),
         ]
 
     def run(self, mode: SyncMode = "delta") -> SyncSummary:
@@ -246,6 +247,23 @@ class BcSync:
                 result.warnings.append(
                     "closed orders no longer in BC: " + ", ".join(r.po_no for r in closed)
                 )
+
+    def _sync_payments(self, result: StepResult, mode: SyncMode) -> None:
+        """What's been paid on our posted invoices (MSME payment deadlines, A8)."""
+        try:
+            records = list(self._fetch(BcEntity.POSTED_PURCHASE_INVOICES, mode, result))
+        except Exception as exc:
+            if "404" in str(exc):  # page not in the connector extension yet
+                result.warnings.append("posted invoices / payments not available from BC yet")
+                return
+            raise
+        for record in records:
+            row, warnings = mapping.map_posted_invoice(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            if self._first(q.UPDATE_INVOICE_PAYMENT, company_id=self.connection.company_id, **row):
+                result.records_written += 1
 
     def _sync_goods_receipts(self, result: StepResult, mode: SyncMode) -> None:
         vendors = self._ids(q.VENDOR_IDS)

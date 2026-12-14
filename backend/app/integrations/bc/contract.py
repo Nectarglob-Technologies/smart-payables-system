@@ -32,7 +32,23 @@ CONTRACT_FIELDS: dict[BcEntity, tuple[str, ...]] = {
         "documentNumber", "lineNo", "orderNumber", "orderLineNo", "itemNumber", "description",
         "unitOfMeasure", "quantity", "quantityInvoiced", "directUnitCost",
     ),
+    # A8: posted purchase invoices with what is still unpaid (vendor ledger). Not yet in the
+    # bc-extension: the sync skips it with a warning until the page exists.
+    BcEntity.POSTED_PURCHASE_INVOICES: (
+        "number", "vendorNumber", "vendorInvoiceNo", "postingDate", "amountIncludingTax",
+        "remainingAmount", "closed", "lastPaymentDate",
+    ),
 }  # fmt: skip
+
+
+# Optional vendor fields (A8, MSME). Read when present; the bc-extension adds them later.
+OPTIONAL_VENDOR_FIELDS = (
+    "msmeCategory",
+    "udyamNo",
+    "msmeActivity",
+    "msmeWrittenAgreement",
+    "paymentTermsDays",
+)
 
 
 def missing_fields(entity: BcEntity, record: dict[str, object]) -> list[str]:

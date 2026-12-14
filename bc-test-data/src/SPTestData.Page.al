@@ -40,26 +40,12 @@ page 50100 "SP Test Data"
     {
         area(Processing)
         {
-            action(PrepareCompany)
-            {
-                ApplicationArea = All;
-                Caption = 'Prepare company';
-                Image = Setup;
-                ToolTip = 'Creates location SP-PUNE (state MH, GSTIN 27AABCS1234K1ZG) with its inventory posting setup, and sets GST Setup''s GST Tax Type. Run it once in SP Template. Safe to run again.';
-
-                trigger OnAction()
-                begin
-                    if not Confirm(PrepareQst, false, CompanyName()) then
-                        exit;
-                    ResultTxt := TestDataMgt.PrepareCompany();
-                end;
-            }
             action(CheckPrerequisites)
             {
                 ApplicationArea = All;
                 Caption = 'Check prerequisites';
                 Image = TestReport;
-                ToolTip = 'Checks units of measure, states, GST groups, HSN/SAC codes, the company GSTIN, number series, the location and GST Setup.';
+                ToolTip = 'Checks units of measure, states, GST groups, HSN/SAC codes, the company GSTIN and number series.';
 
                 trigger OnAction()
                 begin
@@ -83,7 +69,6 @@ page 50100 "SP Test Data"
         }
         area(Promoted)
         {
-            actionref(PrepareCompany_Promoted; PrepareCompany) { }
             actionref(CheckPrerequisites_Promoted; CheckPrerequisites) { }
             actionref(CreateTestData_Promoted; CreateTestData) { }
         }
@@ -92,9 +77,8 @@ page 50100 "SP Test Data"
     trigger OnOpenPage()
     begin
         IntroTxt := 'Creates the Smart Payables test scenarios in this company: 3 vendors with GSTINs and bank accounts, ' +
-            '4 items with HSN/SAC codes, 4 purchase orders at location SP-PUNE and 4 goods receipts. ' +
-            'In SP Template: run "Prepare company" once. In Smart Payables Test Co: run "Check prerequisites", ' +
-            'fix anything it reports, then run "Create test data".';
+            '4 items with HSN/SAC codes, 4 purchase orders and 4 goods receipts. ' +
+            'First run "Check prerequisites", fix anything it reports, then run "Create test data".';
     end;
 
     var
@@ -102,5 +86,4 @@ page 50100 "SP Test Data"
         IntroTxt: Text;
         ResultTxt: Text;
         ConfirmQst: Label 'Create Smart Payables test data in company %1?', Comment = '%1 = company name';
-        PrepareQst: Label 'Create location SP-PUNE and its setup in company %1?', Comment = '%1 = company name';
 }

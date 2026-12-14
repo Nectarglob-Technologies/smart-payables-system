@@ -22,6 +22,7 @@ interface OrderLine {
   qty_ordered: string;
   qty_received: string;
   qty_invoiced: string;
+  qty_claimed: string;
   unit_cost: string;
   hsn_sac_code: string | null;
 }
@@ -81,6 +82,7 @@ export default function OrdersPanel() {
                 <TableHeaderCell>Ordered</TableHeaderCell>
                 <TableHeaderCell>Received</TableHeaderCell>
                 <TableHeaderCell>Invoiced</TableHeaderCell>
+                <TableHeaderCell title="By our invoices not yet posted to BC">Claimed by invoices</TableHeaderCell>
                 <TableHeaderCell>Unit cost (₹)</TableHeaderCell>
               </TableRow>
             </TableHeader>
@@ -95,6 +97,7 @@ export default function OrdersPanel() {
                   </TableCell>
                   <TableCell>{formatNumber(line.qty_received)}</TableCell>
                   <TableCell>{formatNumber(line.qty_invoiced)}</TableCell>
+                  <TableCell>{formatNumber(line.qty_claimed)}</TableCell>
                   <TableCell>{formatNumber(line.unit_cost)}</TableCell>
                 </TableRow>
               ))}

@@ -118,10 +118,17 @@ RETURNING (xmax = 0) AS inserted
 UPSERT_VENDOR = """
 INSERT INTO pay.vendor
     (company_id, erp_id, erp_no, name, pan, email, phone_on_file, is_blocked,
-     erp_modified_at, synced_at)
+     erp_modified_at, msme_category, udyam_no, msme_activity, msme_written_agreement,
+     payment_terms_days, synced_at)
 VALUES (:company_id, :erp_id, :erp_no, :name, :pan, :email, :phone_on_file, :is_blocked,
-        :erp_modified_at, now())
+        :erp_modified_at, :msme_category, :udyam_no, :msme_activity, :msme_written_agreement,
+        :payment_terms_days, now())
 ON CONFLICT (company_id, erp_id) DO UPDATE SET
+    msme_category   = EXCLUDED.msme_category,
+    udyam_no        = EXCLUDED.udyam_no,
+    msme_activity   = EXCLUDED.msme_activity,
+    msme_written_agreement = EXCLUDED.msme_written_agreement,
+    payment_terms_days = EXCLUDED.payment_terms_days,
     erp_no          = EXCLUDED.erp_no,
     name            = EXCLUDED.name,
     pan             = EXCLUDED.pan,
@@ -270,7 +277,8 @@ RETURNING (xmax = 0) AS inserted
 # ------------------------------------------------------------------ screens
 
 LIST_VENDORS = """
-SELECT v.erp_no, v.name, v.pan, v.is_blocked, g.gstin, b.account_last4, b.ifsc, v.synced_at
+SELECT v.erp_no, v.name, v.pan, v.is_blocked, g.gstin, b.account_last4, b.ifsc, v.synced_at,
+       v.msme_category, v.msme_activity, v.udyam_no, v.payment_terms_days
 FROM pay.vendor v
 LEFT JOIN pay.vendor_gstin g ON g.vendor_id = v.id AND g.is_primary
 LEFT JOIN LATERAL (
@@ -292,7 +300,7 @@ ORDER BY po.po_no
 """
 
 LIST_ORDER_LINES = """
-SELECT pol.purchase_order_id, pol.erp_line_no, pol.description, pol.uom, pol.qty_ordered,
+SELECT pol.id, pol.purchase_order_id, pol.erp_line_no, pol.description, pol.uom, pol.qty_ordered,
        pol.qty_received, pol.qty_invoiced, pol.unit_cost, pol.hsn_sac_code
 FROM pay.purchase_order_line pol
 JOIN pay.purchase_order po ON po.id = pol.purchase_order_id
@@ -305,4 +313,13 @@ SELECT gr.purchase_order_id, gr.receipt_no, gr.receipt_date, gr.vendor_shipment_
 FROM pay.goods_receipt gr
 WHERE gr.company_id = :company_id AND gr.purchase_order_id IS NOT NULL
 ORDER BY gr.receipt_date, gr.receipt_no
+"""
+
+
+# A8: payments read back from BC's posted purchase invoices (vendor ledger).
+UPDATE_INVOICE_PAYMENT = """
+UPDATE pay.invoice
+SET amount_paid = :amount_paid, payment_status = :payment_status, last_paid_at = :last_paid_at
+WHERE company_id = :company_id AND erp_posted_document_no = :posted_no
+RETURNING id
 """

@@ -1,0 +1,396 @@
+"""The validation checks, as pure functions: facts in, results out (no database here).
+
+Each result says pass / warn / fail / skipped. A "fail" names the exception type it raises
+(exception_routing decides who gets it). Warnings are shown but don't stop the invoice.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from difflib import SequenceMatcher
+from typing import Any, Literal
+
+from app.integrations.gsp.base import GstinInfo
+from app.services.bc_sync.mapping import gstin_problem
+
+Outcome = Literal["pass", "warn", "fail", "skipped"]
+TOLERANCE = Decimal("1.00")  # rupees of rounding that are fine
+NAME_MATCH = 0.6  # portal name vs BC vendor name
+
+
+@dataclass(frozen=True)
+class Result:
+    check_code: str
+    outcome: Outcome
+    message: str
+    severity: str = "info"  # info, low, medium, high, critical
+    exception_type: str | None = None  # set on "fail": the exception it raises
+    details: dict[str, Any] | None = None
+    line_id: uuid.UUID | None = None
+
+
+def passed(code: str, message: str, **details: Any) -> Result:
+    return Result(code, "pass", message, details=details or None)
+
+
+def warned(code: str, message: str, **details: Any) -> Result:
+    return Result(code, "warn", message, "low", details=details or None)
+
+
+def failed(
+    code: str, message: str, exception_type: str, severity: str = "high", **details: Any
+) -> Result:
+    return Result(code, "fail", message, severity, exception_type, details or None)
+
+
+def skipped(code: str, message: str) -> Result:
+    return Result(code, "skipped", message)
+
+
+@dataclass(frozen=True)
+class VendorFacts:
+    id: uuid.UUID
+    erp_no: str
+    name: str
+    pan: str | None
+    gstins: frozenset[str]
+    is_blocked: bool = False
+
+
+RateRange = tuple[date, date | None, Decimal]  # from, to (None = still in force), GST %
+
+
+@dataclass(frozen=True)
+class GstFacts:
+    invoice: Any  # pay.invoice row
+    lines: list[Any]  # pay.invoice_line rows
+    vendor: VendorFacts | None
+    gstin_info: GstinInfo | None  # GST portal answer for the invoice's vendor GSTIN
+    rates: dict[str, list[RateRange]] = field(default_factory=dict)  # HSN/SAC -> rates
+
+
+# ------------------------------------------------------------------ GST
+
+
+def gst_checks(f: GstFacts) -> list[Result]:
+    out = [*_vendor_checks(f), *_gstin_checks(f), _buyer_check(f), _tax_type_check(f)]
+    out += _rate_checks(f)
+    out.append(_totals_check(f))
+    out.append(_irn_check(f))
+    return out
+
+
+def _vendor_checks(f: GstFacts) -> list[Result]:
+    if f.vendor is None:
+        return [
+            failed(
+                "vendor_known", "Vendor is not one of our BC vendors", "vendor_unknown", "medium"
+            )
+        ]
+    out = [passed("vendor_known", f"Vendor {f.vendor.erp_no} {f.vendor.name}")]
+    if f.vendor.is_blocked:
+        out.append(failed("vendor_blocked", f"Vendor {f.vendor.erp_no} is blocked in BC", "other"))
+    return out
+
+
+def _gstin_checks(f: GstFacts) -> list[Result]:
+    gstin = f.invoice.vendor_gstin
+    if not gstin:
+        return [
+            failed("gstin_present", "No vendor GSTIN on the invoice: GST can't be claimed", "gst")
+        ]
+    if problem := gstin_problem(gstin):
+        return [failed("gstin_format", f"Vendor GSTIN {gstin} is not valid: {problem}", "gst")]
+    out = [passed("gstin_format", f"GSTIN {gstin} is well formed")]
+
+    info = f.gstin_info
+    if info is None:
+        out.append(skipped("gstin_status", "GST portal not checked"))
+    elif info.status == "active":
+        out.append(passed("gstin_status", "GSTIN is active on the GST portal", status=info.status))
+    else:
+        when = f" on {info.cancellation_date:%d-%m-%Y}" if info.cancellation_date else ""
+        out.append(
+            failed(
+                "gstin_status",
+                f"GSTIN is {info.status.replace('_', ' ')} on the GST portal{when}: "
+                "input tax credit is at risk",
+                "gst",
+                status=info.status,
+                cancellation_date=str(info.cancellation_date or ""),
+            )
+        )
+
+    if f.vendor is not None:
+        if f.vendor.gstins and gstin not in f.vendor.gstins:
+            out.append(
+                failed(
+                    "gstin_vendor",
+                    f"GSTIN {gstin} is not a GSTIN of vendor {f.vendor.erp_no} in BC",
+                    "gst",
+                    expected=sorted(f.vendor.gstins),
+                    actual=gstin,
+                )
+            )
+        elif f.vendor.pan and gstin[2:12] != f.vendor.pan:
+            out.append(
+                failed(
+                    "gstin_vendor",
+                    f"PAN in the GSTIN ({gstin[2:12]}) is not the vendor's PAN ({f.vendor.pan})",
+                    "gst",
+                    expected=f.vendor.pan,
+                    actual=gstin[2:12],
+                )
+            )
+        else:
+            out.append(passed("gstin_vendor", f"GSTIN belongs to vendor {f.vendor.erp_no}"))
+        if info is not None and info.status != "not_found":
+            portal_name = info.legal_name or info.trade_name or ""
+            score = max(
+                name_similarity(portal_name, f.vendor.name),
+                name_similarity(info.trade_name or "", f.vendor.name),
+            )
+            if score >= NAME_MATCH:
+                out.append(
+                    passed(
+                        "gstin_name",
+                        "Name on the GST portal matches the vendor",
+                        score=round(score, 2),
+                    )
+                )
+            else:
+                out.append(
+                    warned(
+                        "gstin_name",
+                        f"Name on the GST portal ({portal_name}) differs from the vendor name "
+                        f"({f.vendor.name})",
+                        score=round(score, 2),
+                    )
+                )
+    return out
+
+
+def _buyer_check(f: GstFacts) -> Result:
+    if f.invoice.buyer_gst_registration_id is None:
+        return failed(
+            "buyer_gstin",
+            f"Buyer GSTIN {f.invoice.buyer_gstin or '(missing)'} is not one of our "
+            "GST registrations",
+            "gst",
+        )
+    return passed("buyer_gstin", f"Billed to our GSTIN {f.invoice.buyer_gstin}")
+
+
+def _tax_type_check(f: GstFacts) -> Result:
+    inv = f.invoice
+    vendor_state = (
+        inv.vendor_gstin[:2] if inv.vendor_gstin and not gstin_problem(inv.vendor_gstin) else None
+    )
+    place = inv.place_of_supply_state or (inv.buyer_gstin[:2] if inv.buyer_gstin else None)
+    if not vendor_state or not place:
+        return skipped("tax_type", "Vendor state or place of supply unknown")
+    cgst, sgst, igst = inv.cgst_amount or 0, inv.sgst_amount or 0, inv.igst_amount or 0
+    if vendor_state == place:
+        if igst or cgst != sgst:
+            return failed(
+                "tax_type",
+                f"Same-state supply ({vendor_state}): needs equal CGST + SGST, not IGST",
+                "gst",
+                cgst=str(cgst),
+                sgst=str(sgst),
+                igst=str(igst),
+            )
+        return passed("tax_type", "Same-state supply with CGST + SGST")
+    if cgst or sgst:
+        return failed(
+            "tax_type",
+            f"Inter-state supply ({vendor_state} to {place}): needs IGST, not CGST + SGST",
+            "gst",
+            cgst=str(cgst),
+            sgst=str(sgst),
+            igst=str(igst),
+        )
+    return passed("tax_type", "Inter-state supply with IGST")
+
+
+def rate_for(hsn: str, on: date, rates: dict[str, list[RateRange]]) -> tuple[str, Decimal] | None:
+    """The GST rate in force on a date, by the longest matching HSN/SAC code
+    (an 8-digit code on the invoice uses the 6- or 4-digit entry)."""
+    for length in range(len(hsn), 3, -1):
+        for start, end, rate in rates.get(hsn[:length], []):
+            if start <= on and (end is None or on <= end):
+                return hsn[:length], rate
+    return None
+
+
+def _rate_checks(f: GstFacts) -> list[Result]:
+    out: list[Result] = []
+    on = f.invoice.invoice_date
+    for line in f.lines:
+        label = f"Line {line.line_no}"
+        if not line.hsn_sac_code:
+            out.append(
+                Result("line_rate", "warn", f"{label}: no HSN/SAC code", "low", line_id=line.id)
+            )
+            continue
+        found = rate_for(line.hsn_sac_code, on, f.rates) if on else None
+        if found is None:
+            out.append(
+                Result(
+                    "line_rate",
+                    "skipped",
+                    f"{label}: HSN/SAC {line.hsn_sac_code} not in the rate table",
+                    line_id=line.id,
+                )
+            )
+            continue
+        code, rate = found
+        if line.gst_rate is None or Decimal(line.gst_rate) != rate:
+            out.append(
+                Result(
+                    "line_rate",
+                    "fail",
+                    f"{label}: GST {_pct(line.gst_rate)} charged, but HSN/SAC {code} "
+                    f"is {_pct(rate)} on {on:%d-%m-%Y}",
+                    "high",
+                    "gst",
+                    {"expected": str(rate), "actual": str(line.gst_rate), "hsn": code},
+                    line.id,
+                )
+            )
+            continue
+        expected_tax = (line.taxable_amount * rate / 100).quantize(Decimal("0.01"))
+        charged = (line.cgst_amount or 0) + (line.sgst_amount or 0) + (line.igst_amount or 0)
+        if abs(charged - expected_tax) > TOLERANCE:
+            out.append(
+                Result(
+                    "line_rate",
+                    "warn",
+                    f"{label}: tax {charged} should be {expected_tax} at {_pct(rate)}",
+                    "low",
+                    details={"expected": str(expected_tax), "actual": str(charged)},
+                    line_id=line.id,
+                )
+            )
+        else:
+            out.append(
+                Result(
+                    "line_rate",
+                    "pass",
+                    f"{label}: GST {_pct(rate)} is right for {code}",
+                    line_id=line.id,
+                )
+            )
+    return out
+
+
+def _totals_check(f: GstFacts) -> Result:
+    inv = f.invoice
+    taxable = inv.taxable_amount or 0
+    expected = (
+        taxable
+        + (inv.cgst_amount or 0)
+        + (inv.sgst_amount or 0)
+        + (inv.igst_amount or 0)
+        + (inv.cess_amount or 0)
+        + (inv.round_off or 0)
+    )
+    if abs(expected - inv.grand_total) > TOLERANCE:
+        return failed(
+            "totals",
+            f"Taxable value + taxes = {expected}, but grand total is {inv.grand_total}",
+            "other",
+            "medium",
+            expected=str(expected),
+            actual=str(inv.grand_total),
+        )
+    line_taxable = sum((line.taxable_amount or 0 for line in f.lines), Decimal(0))
+    if f.lines and abs(line_taxable - taxable) > TOLERANCE:
+        return failed(
+            "totals",
+            f"Lines add up to {line_taxable}, but taxable value is {taxable}",
+            "other",
+            "medium",
+            expected=str(line_taxable),
+            actual=str(taxable),
+        )
+    return passed("totals", "Lines, taxes and grand total add up")
+
+
+def _irn_check(f: GstFacts) -> Result:
+    info = f.gstin_info
+    if info is None or not info.e_invoice_enabled:
+        return passed("irn", "E-invoice (IRN) not required for this vendor")
+    if f.invoice.irn:
+        return passed("irn", "E-invoice IRN present")
+    return warned("irn", "Vendor must issue e-invoices, but there is no IRN on the invoice")
+
+
+# ------------------------------------------------------------------ duplicates
+
+
+@dataclass(frozen=True)
+class InvoiceKey:
+    id: uuid.UUID
+    invoice_no: str | None
+    invoice_date: date | None
+    grand_total: Decimal
+
+
+DUPLICATE_THRESHOLD = 0.6
+
+
+def duplicate_score(this: InvoiceKey, other: InvoiceKey) -> tuple[float, dict[str, Any]]:
+    """How likely `this` repeats `other` (same vendor assumed): 0.0 to 1.0, with reasons."""
+    a, b = _fold(this.invoice_no), _fold(other.invoice_no)
+    number = SequenceMatcher(None, a, b).ratio() if a and b else 0.0
+    same_amount = this.grand_total == other.grand_total
+    days = (
+        abs((this.invoice_date - other.invoice_date).days)
+        if this.invoice_date and other.invoice_date
+        else None
+    )
+    reasons = {
+        "number_similarity": round(number, 2),
+        "same_amount": same_amount,
+        "days_apart": days,
+    }
+    if a and a == b:
+        score = 1.0
+    elif number >= 0.85 and same_amount:
+        score = 0.95
+    elif same_amount and days is not None and days <= 7:
+        score = 0.9 if number >= 0.7 else 0.8
+    else:  # (similar numbers alone are normal: vendors number invoices in sequence)
+        score = 0.0
+    return score, reasons
+
+
+def _fold(number: str | None) -> str:
+    """Invoice number for comparing: letters/digits only, and the usual OCR mix-ups folded
+    (l/I -> 1, O -> 0), so "PF/26-27/1l87" equals "PF-26-27-1187"."""
+    text = re.sub(r"[^A-Za-z0-9]", "", number or "").upper()
+    return text.translate(str.maketrans("LIO", "110"))
+
+
+# ------------------------------------------------------------------ helpers
+
+_SUFFIXES = re.compile(r"\b(private|pvt|limited|ltd|llp|co|company|the|m/s|ms)\b\.?")
+
+
+def name_similarity(a: str, b: str) -> float:
+    """'APEX STEEL SUPPLIES PVT LTD' vs 'Apex Steel Supplies' -> 1.0."""
+
+    def norm(name: str) -> str:
+        return " ".join(_SUFFIXES.sub(" ", re.sub(r"[^a-z0-9/ ]", " ", name.lower())).split())
+
+    left, right = norm(a), norm(b)
+    return SequenceMatcher(None, left, right).ratio() if left and right else 0.0
+
+
+def _pct(value: Any) -> str:
+    if value is None:
+        return "(none)"
+    return f"{Decimal(value).normalize():f}%"

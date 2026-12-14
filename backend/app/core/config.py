@@ -35,6 +35,11 @@ class Settings(BaseSettings):
 
     ai_provider: Literal["fake"] = "fake"
 
+    # GST portal (GSTIN status) and bank account verification: fakes until real providers
+    gsp_provider: Literal["fake"] = "fake"
+    gstin_cache_hours: int = 24  # reuse a GSTIN answer for this long
+    bank_verification_provider: Literal["fake"] = "fake"
+
     # Which of our own companies this installation works for (created by scripts\seed_local.ps1)
     sp_tenant_code: str = "local"
     sp_company_name: str = "Smart Payables Test Co"
@@ -49,6 +54,10 @@ class Settings(BaseSettings):
     bc_api_publisher: str = "smartpayables"
     bc_api_group: str = "ap"
     bc_api_version: str = "v1.0"
+
+    # Background worker (scripts\run_worker.ps1)
+    worker_poll_seconds: float = 2.0
+    bc_sync_interval_minutes: int = 15  # how often the worker runs a delta BC sync; 0 = never
 
     # Secret key for bank account fingerprints. Set ONCE and never change it: a new key makes
     # every stored fingerprint unrecognisable. Empty is allowed only when APP_ENV=local.

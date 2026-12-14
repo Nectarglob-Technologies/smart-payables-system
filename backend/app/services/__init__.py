@@ -1,11 +1,11 @@
-"""Business logic, one sub-package per area as the phases add them:
+"""Business logic, one sub-package per area:
 
-intake/          invoice intake + extraction (A3)
-gst/             GSTIN, tax type, HSN rate, IRN checks (A4)
-duplicates/      fuzzy duplicate + bank-change checks (A4)
-matching/        PO / receipt / invoice matching (A5)
-exceptions/      exception queue and SLAs (A5)
-debit_notes/     debit note calculation (A5)
-approvals/       approval workflow (A6)
-reconciliation/  GSTR-2B matching (A7)
+bc_sync/         copy BC master data, POs and receipts into our database (A2)
+audit.py         activity log (A3)
+invoices/        upload, extraction, review (A4)
+validation/      GST, duplicate and bank-change checks (A5)
+exceptions/      exception queues, decisions, SLAs (A5, A6)
+matching/        invoice / PO / goods receipt matching (A6)
+approvals/       approvals, debit notes, posting to BC (A7)
+reconciliation/  GSTR-2B / ITC matching, MSME (A8, to come)
 """

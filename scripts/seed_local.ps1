@@ -1,4 +1,5 @@
-# Creates (or updates) our test company and its Business Central connection in the database,
+# Creates (or updates) our test company, its Business Central connection, the demo users,
+# the default rules and the repeating jobs in the database,
 # from the SP_* and BC_* settings in backend\.env. Safe to run again, e.g. after changing BC_MODE.
 #   scripts\seed_local.ps1
 

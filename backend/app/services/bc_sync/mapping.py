@@ -165,9 +165,52 @@ def map_vendor(record: BcRecord) -> Mapped:
         "phone_on_file": optional_text(record.get("phoneNumber")),
         "is_blocked": is_blocked(record.get("blocked")),
         "erp_modified_at": bc_datetime(record.get("lastModifiedDateTime")),
+        **msme_fields(record),
         "gstin": gstin,
         "gstin_state": gstin[:2] if gstin else None,
     }, warnings
+
+
+MSME_CATEGORIES = {"micro": "micro", "small": "small", "medium": "medium"}
+MSME_ACTIVITIES = {
+    "manufacturing": "manufacturing",
+    "services": "services",
+    "service": "services",
+    "trading": "trading",
+    "trader": "trading",
+}
+
+
+def msme_fields(record: BcRecord) -> dict[str, Any]:
+    """MSME details (optional fields: absent in older connector versions = not MSME)."""
+    category = MSME_CATEGORIES.get(text(record.get("msmeCategory")).lower(), "none")
+    days = record.get("paymentTermsDays")
+    return {
+        "msme_category": category,
+        "udyam_no": optional_text(record.get("udyamNo")) if category != "none" else None,
+        "msme_activity": MSME_ACTIVITIES.get(text(record.get("msmeActivity")).lower())
+        if category != "none"
+        else None,
+        "msme_written_agreement": bool(record.get("msmeWrittenAgreement")),
+        "payment_terms_days": int(days) if days not in (None, "") else None,
+    }
+
+
+def map_posted_invoice(record: BcRecord) -> Mapped:
+    """A posted purchase invoice and what's still unpaid (A8: payments for MSME)."""
+    number = text(record.get("number"))
+    if not number:
+        return None, ["posted invoice without a number skipped"]
+    total = decimal(record.get("amountIncludingTax"))
+    remaining = decimal(record.get("remainingAmount"))
+    paid = max(total - remaining, Decimal(0))
+    status = "paid" if remaining <= 0 and total > 0 else "partially_paid" if paid > 0 else "unpaid"
+    return {
+        "posted_no": number,
+        "amount_paid": paid,
+        "payment_status": status,
+        "last_paid_at": bc_date(record.get("lastPaymentDate")),
+    }, []
 
 
 def map_vendor_bank_account(record: BcRecord, key: bytes) -> Mapped:

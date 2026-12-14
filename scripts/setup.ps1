@@ -1,6 +1,8 @@
 # Sets up the project on this machine. Safe to run again (after every update).
 #   scripts\setup.ps1
-# 1. checks uv, 2. "uv sync" in backend\ (creates backend\.venv and backend\uv.lock),
+# 1. checks uv, 2. "uv sync --extra zen" in backend\ (creates backend\.venv and backend\uv.lock;
+#    falls back to plain "uv sync" if the GoRules ZEN engine can't install: rules then use the
+#    built-in evaluator, same answers),
 # 3. creates backend\.env from .env.example if missing, 4. "npm install" in frontend\.
 
 $ErrorActionPreference = "Stop"
@@ -16,8 +18,12 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 Write-Host "== Backend: uv sync" -ForegroundColor Cyan
 Push-Location $Backend
 try {
-    uv sync
-    if ($LASTEXITCODE -ne 0) { Write-Host "uv sync failed." -ForegroundColor Red; exit $LASTEXITCODE }
+    uv sync --extra zen
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "GoRules ZEN engine didn't install: continuing without it (built-in rule evaluator)." -ForegroundColor Yellow
+        uv sync
+        if ($LASTEXITCODE -ne 0) { Write-Host "uv sync failed." -ForegroundColor Red; exit $LASTEXITCODE }
+    }
 } finally {
     Pop-Location
 }

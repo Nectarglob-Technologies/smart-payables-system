@@ -1,0 +1,165 @@
+{
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "table",
+      "type": "decisionTableNode",
+      "name": "Exception routing",
+      "position": {
+        "x": 360,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          {
+            "id": "in_exceptionType",
+            "name": "Exception type",
+            "field": "exceptionType"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out_assignedRole",
+            "name": "Assigned to",
+            "field": "assignedRole"
+          },
+          {
+            "id": "out_slaHours",
+            "name": "SLA (hours)",
+            "field": "slaHours"
+          },
+          {
+            "id": "out_severity",
+            "name": "Severity",
+            "field": "severity"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "in_exceptionType": "\"bank_change\"",
+            "out_assignedRole": "\"vendor_master\"",
+            "out_slaHours": "24",
+            "out_severity": "\"critical\""
+          },
+          {
+            "_id": "r2",
+            "in_exceptionType": "\"duplicate\"",
+            "out_assignedRole": "\"ap_manager\"",
+            "out_slaHours": "24",
+            "out_severity": "\"high\""
+          },
+          {
+            "_id": "r3",
+            "in_exceptionType": "\"gst\"",
+            "out_assignedRole": "\"tax\"",
+            "out_slaHours": "48",
+            "out_severity": "\"high\""
+          },
+          {
+            "_id": "r4",
+            "in_exceptionType": "\"itc_risk\"",
+            "out_assignedRole": "\"tax\"",
+            "out_slaHours": "72",
+            "out_severity": "\"high\""
+          },
+          {
+            "_id": "r5",
+            "in_exceptionType": "\"price_variance\"",
+            "out_assignedRole": "\"purchase\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
+            "_id": "r6",
+            "in_exceptionType": "\"quantity_variance\"",
+            "out_assignedRole": "\"stores\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
+            "_id": "r7",
+            "in_exceptionType": "\"missing_po\"",
+            "out_assignedRole": "\"purchase\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
+            "_id": "r8",
+            "in_exceptionType": "\"missing_receipt\"",
+            "out_assignedRole": "\"stores\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
+            "_id": "r9",
+            "in_exceptionType": "\"vendor_unknown\"",
+            "out_assignedRole": "\"vendor_master\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
+            "_id": "r10",
+            "in_exceptionType": "\"low_confidence\"",
+            "out_assignedRole": "\"ap_clerk\"",
+            "out_slaHours": "24",
+            "out_severity": "\"low\""
+          },
+          {
+            "_id": "r11",
+            "in_exceptionType": "\"msme_due\"",
+            "out_assignedRole": "\"finance_head\"",
+            "out_slaHours": "24",
+            "out_severity": "\"high\""
+          },
+          {
+            "_id": "r12",
+            "in_exceptionType": "\"posting_failed\"",
+            "out_assignedRole": "\"ap_manager\"",
+            "out_slaHours": "8",
+            "out_severity": "\"high\""
+          },
+          {
+            "_id": "r13",
+            "in_exceptionType": "",
+            "out_assignedRole": "\"ap_manager\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 760,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "table",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "table",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}

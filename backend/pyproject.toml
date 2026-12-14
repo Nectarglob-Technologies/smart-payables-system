@@ -11,7 +11,13 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "alembic>=1.13",
     "httpx>=0.27",
+    "python-multipart>=0.0.9",  # file uploads (FastAPI UploadFile)
 ]
+
+# Optional: GoRules ZEN rules engine (scripts\setup.ps1 runs "uv sync --extra zen").
+# Without it, app/rules/engine.py uses its built-in evaluator.
+[project.optional-dependencies]
+zen = ["zen-engine>=0.40"]
 
 # Installed by "uv sync" together with the app (dev tools)
 [dependency-groups]
@@ -42,9 +48,14 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S106", "E501"]
+"tests/test_validation_db.py" = ["S101", "E501", "F811"]  # pytest fixtures imported from test_invoices_db
+"tests/test_matching_db.py" = ["S101", "E501", "F811"]
+"tests/test_approvals_db.py" = ["S101", "E501", "F811"]
+"tests/test_itc_msme_db.py" = ["S101", "E501", "F811"]
 # Test-data tables read best one record per line
 "app/integrations/bc/fake.py" = ["E501"]
 "app/integrations/bc/contract.py" = ["E501"]
+"app/samples/*.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

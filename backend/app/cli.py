@@ -1,22 +1,34 @@
 """Command line for the PowerShell scripts.
 
-uv run python -m app.cli seed-local      create our test company and its BC connection
+uv run python -m app.cli seed-local      test company, BC connection, demo users, rules, schedules
 uv run python -m app.cli sync [--full]   copy BC data into the database
+uv run python -m app.cli worker          run background jobs until Ctrl+C
+uv run python -m app.cli reset-local     empty all local data (keeps tables and reference data)
+uv run python -m app.cli make-samples    write the sample invoice PDFs to samples\\invoices
+uv run python -m app.cli fake-bc receive PO-1004 40   fake BC only: goods received in BC
 """
 
 import argparse
+import logging
 import sys
 import uuid
+from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
-from app.core.config import get_settings
+from app.core.config import BACKEND_DIR, get_settings
+from app.core.users import load_company, seed_demo_users
 from app.db.session import _session_factory
 from app.integrations.bc.base import BcEntity
 from app.integrations.bc.contract import missing_fields
-from app.integrations.bc.factory import get_bc_client
+from app.integrations.bc.factory import fake_changes_file, get_bc_client
+from app.jobs.handlers import SCHEDULES
+from app.jobs.queue import save_schedule
+from app.jobs.worker import Worker
+from app.rules.service import seed_default_rules
 from app.services.bc_sync import sql as q
 from app.services.bc_sync.sync import BcSync, load_connection
+from app.services.matching.service import requeue_waiting
 
 NIL = uuid.UUID(int=0)
 
@@ -55,8 +67,56 @@ def seed_local() -> int:
                 "secret_ref": "BC_CLIENT_SECRET",
             },
         )
+        company = load_company(session, settings.sp_tenant_code, settings.sp_company_name)
+        if company is None:  # can't happen: the company was just created
+            raise RuntimeError("Company was not created")
+        users = seed_demo_users(session, company)
+        seed_default_rules(session)
+        minutes = settings.bc_sync_interval_minutes
+        for name, job_type, payload in SCHEDULES:
+            if job_type == "bc.sync" and minutes <= 0:
+                session.execute(
+                    text("UPDATE pay.job_schedule SET enabled = false WHERE name = :n"), {"n": name}
+                )
+                continue
+            save_schedule(session, name, job_type, max(minutes, 1) * 60, payload)
         session.commit()
     print(f"Ready: company '{settings.sp_company_name}', BC mode '{settings.bc_mode}'.")
+    print(f"       {users} demo users, default rules, BC sync every {minutes} min (worker).")
+    return 0
+
+
+def worker() -> int:
+    settings = get_settings()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    Worker(settings, _session_factory(), poll_seconds=settings.worker_poll_seconds).run_forever()
+    return 0
+
+
+# Everything our app writes. tenant CASCADE empties companies, users, BC copies, invoices,
+# audit log...; reference data (states, GST rates, HSN codes) has no link to a tenant and stays.
+RESET_TABLES = ("pay.tenant", "pay.gstin_lookup", "pay.job", "pay.job_schedule")
+
+
+def reset_local(yes: bool) -> int:
+    """Empties the local database. Uses pay_owner: the app role can't truncate (audit log)."""
+    settings = get_settings()
+    if settings.app_env != "local":
+        print("reset-local only runs when APP_ENV=local.", file=sys.stderr)
+        return 1
+    if not yes:
+        answer = input(f"Delete ALL data in database '{settings.db_name}'? Type yes: ")
+        if answer.strip().lower() != "yes":
+            print("Nothing deleted.")
+            return 1
+    engine = create_engine(settings.database_url(owner=True))
+    with engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {', '.join(RESET_TABLES)} RESTART IDENTITY CASCADE"))
+    engine.dispose()
+    changes = fake_changes_file(settings)
+    if changes.exists():
+        changes.unlink()
+    print("Local data deleted. Next: scripts\\seed_local.ps1, then scripts\\sync_bc.ps1")
     return 0
 
 
@@ -72,6 +132,12 @@ def sync(full: bool) -> int:
         summary = BcSync(
             session, client, connection, bank_hash_key=settings.bank_hash_key_bytes()
         ).run("full" if full else "delta")
+        company = load_company(session, settings.sp_tenant_code, settings.sp_company_name)
+        if summary.ok and company is not None:
+            waiting = requeue_waiting(session, company)
+            session.commit()
+            if waiting:
+                print(f"  {waiting} invoice(s) waiting for goods will be matched again (worker)")
     for step in summary.steps:
         print(
             f"  {step.step:<20} {step.status:<10} read {step.records_read:>4}"
@@ -116,6 +182,75 @@ def bc_check() -> int:
     return 0 if problems == 0 else 1
 
 
+def fake_bc_receive(order_no: str, qty: str, line_no: int) -> int:
+    """Pretends stores posted a goods receipt in BC. The next sync brings it in."""
+    from decimal import Decimal, InvalidOperation
+
+    from app.integrations.bc.fake import FakeBcClient
+
+    settings = get_settings()
+    if settings.bc_mode != "fake":
+        print("Only with BC_MODE=fake: in real BC, post the receipt in BC itself.", file=sys.stderr)
+        return 1
+    try:
+        amount = Decimal(qty)
+        number = FakeBcClient(changes_file=fake_changes_file(settings)).receive(
+            order_no.upper(), amount, line_no
+        )
+    except (InvalidOperation, KeyError, ValueError) as exc:
+        print(f"Not done: {exc}", file=sys.stderr)
+        return 1
+    print(f"Receipt {number}: {amount} received on {order_no.upper()} line {line_no}.")
+    print("Next: scripts\\sync_bc.ps1 (waiting invoices are then matched again by the worker)")
+    return 0
+
+
+def fake_bc_fail_next(count: int) -> int:
+    """The next posting(s) to the fake BC fail: to see retries and the posting-failed exception."""
+    from app.integrations.bc.fake import FakeBcClient
+
+    settings = get_settings()
+    if settings.bc_mode != "fake":
+        print("Only with BC_MODE=fake.", file=sys.stderr)
+        return 1
+    FakeBcClient(changes_file=fake_changes_file(settings)).fail_next_postings(count)
+    print(f"The next {count} posting(s) to the fake BC will fail.")
+    return 0
+
+
+def fake_bc_pay(invoice_no: str, amount: str | None) -> int:
+    """Pretends finance paid a posted invoice in BC. The next sync brings the payment in."""
+    from decimal import Decimal, InvalidOperation
+
+    from app.integrations.bc.fake import FakeBcClient
+
+    settings = get_settings()
+    if settings.bc_mode != "fake":
+        print("Only with BC_MODE=fake: in real BC, post the payment in BC itself.", file=sys.stderr)
+        return 1
+    try:
+        value = Decimal(amount) if amount else None
+        posted_no = FakeBcClient(changes_file=fake_changes_file(settings)).pay(invoice_no, value)
+    except (InvalidOperation, KeyError, ValueError) as exc:
+        print(f"Not done: {exc}", file=sys.stderr)
+        return 1
+    print(f"Paid {value if value is not None else 'in full'}: {invoice_no} ({posted_no}).")
+    print("Next: scripts\\sync_bc.ps1 (the payment shows on the MSME tab)")
+    return 0
+
+
+def make_samples(out: Path) -> int:
+    """Writes one PDF per sample invoice (docs\\test_scenarios.md). Same files every time."""
+    from app.samples.invoices import SAMPLES, render
+
+    out.mkdir(parents=True, exist_ok=True)
+    for sample in SAMPLES.values():
+        (out / sample.filename).write_bytes(render(sample).pdf)
+        print(f"  {sample.filename:<40} {sample.purpose}")
+    print(f"{len(SAMPLES)} sample invoices in {out}")
+    return 0
+
+
 def _is_uuid(value: str) -> bool:
     try:
         uuid.UUID(value)
@@ -131,11 +266,41 @@ def main(argv: list[str] | None = None) -> int:
     sync_cmd = commands.add_parser("sync", help="copy BC data into the database")
     sync_cmd.add_argument("--full", action="store_true", help="read everything, not only changes")
     commands.add_parser("bc-check", help="test each BC API against the contract")
+    commands.add_parser("worker", help="run background jobs until Ctrl+C")
+    reset_cmd = commands.add_parser("reset-local", help="delete all local data")
+    reset_cmd.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    samples_cmd = commands.add_parser("make-samples", help="write the sample invoice PDFs")
+    samples_cmd.add_argument(
+        "--out", type=Path, default=BACKEND_DIR.parent / "samples" / "invoices", help="folder"
+    )
+    fake_cmd = commands.add_parser("fake-bc", help="change the fake BC data (BC_MODE=fake)")
+    fake_actions = fake_cmd.add_subparsers(dest="action", required=True)
+    receive_cmd = fake_actions.add_parser("receive", help="post a goods receipt for a PO line")
+    receive_cmd.add_argument("order", help="PO number, e.g. PO-1004")
+    receive_cmd.add_argument("qty", help="quantity received, e.g. 40")
+    receive_cmd.add_argument("--line", type=int, default=10000, help="BC line no. (default 10000)")
+    fail_cmd = fake_actions.add_parser("fail-next-posting", help="make the next posting(s) fail")
+    fail_cmd.add_argument("count", nargs="?", type=int, default=1)
+    pay_cmd = fake_actions.add_parser("pay", help="pay a posted invoice in BC (MSME, A8)")
+    pay_cmd.add_argument("invoice_no", help="the vendor's invoice no., e.g. SPI/2291")
+    pay_cmd.add_argument("amount", nargs="?", help="default: everything still owed")
     args = parser.parse_args(argv)
     if args.command == "seed-local":
         return seed_local()
     if args.command == "bc-check":
         return bc_check()
+    if args.command == "worker":
+        return worker()
+    if args.command == "reset-local":
+        return reset_local(args.yes)
+    if args.command == "fake-bc" and args.action == "pay":
+        return fake_bc_pay(args.invoice_no, args.amount)
+    if args.command == "fake-bc" and args.action == "fail-next-posting":
+        return fake_bc_fail_next(args.count)
+    if args.command == "fake-bc":
+        return fake_bc_receive(args.order, args.qty, args.line)
+    if args.command == "make-samples":
+        return make_samples(args.out)
     return sync(full=args.full)
 
 

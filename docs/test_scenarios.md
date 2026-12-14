@@ -1,0 +1,135 @@
+# Test scenarios (fake Business Central data)
+
+With `BC_MODE=fake`, `scripts\sync_bc.ps1` copies this data into the database. It lives in
+`backend\app\integrations\bc\fake.py`. Each purchase order is one test scenario; the
+vendor order number on the PO (`SP-TEST-A` … `SP-TEST-I`) names it. All GSTINs, PANs and bank
+accounts are made up (IFSC `SPTB…` = "Smart Payables Test Bank", not a real bank).
+
+Our company: **Smart Payables Test Co**, GSTIN `27AABCS1234K1ZG` (Pune, Maharashtra) and
+`29AABCS1234K1ZC` (Bengaluru, Karnataka).
+
+## Vendors
+
+| No. | Name | State | GSTIN | Bank (last 4) | Used for |
+|---|---|---|---|---|---|
+| SP-V001 | Apex Steel Supplies | Gujarat | 24AAACA5678M1ZD | 9087 | Inter-state (IGST), worked example, bank-change fraud |
+| SP-V002 | Pune Fasteners Pvt Ltd | Maharashtra | 27AADCP4321Q1Z3 | 2345 | Intra-state (CGST + SGST), clean match, price variance, duplicates |
+| SP-V003 | Bright IT Services Pvt Ltd | Karnataka | 29AAFCB8765R1ZL | 6789 | Services (SAC), no goods receipt, later TDS 194J |
+| SP-V004 | Shree Packaging Industries | Gujarat | 24AAKCS1357P1ZV | 1100 | MSME vendor: 45-day payment rule |
+| SP-V005 | Deccan Traders | Maharashtra | 27AAHFD2468L1Z3 | 5566 | GSTIN shown as cancelled by the fake GST portal: ITC risk |
+
+## Purchase orders (one per scenario)
+
+| Scenario | PO | Vendor | What's on it | Receipts | What it tests | Phase |
+|---|---|---|---|---|---|---|
+| A | PO-1001 | Apex Steel | 1000 kg rod @ 60, 50 plates @ 1200 | GRN-501 (600 rod, 40 plates), GRN-502 (400 rod) | Worked example: invoice ₹1,27,440 (₹1,08,000 + 18% IGST) for what was received; 10 plates never arrived | A6 |
+| B | PO-1002 | Pune Fasteners | 500 bolts @ 12 | GRN-611 (500) | Clean 3-way match, CGST 9% + SGST 9% → auto-approve under ₹1 lakh | A6, A7 |
+| C | PO-1003 | Pune Fasteners | 300 bolts @ 12 | GRN-612 (300) | One invoice covering two POs (B + C) | A6 |
+| D | PO-1004 | Bright IT | 40 hours IT support @ 1500 | none | Service PO: 2-way match; invoice before work is confirmed → "missing receipt" | A6 |
+| E | PO-1005 | Apex Steel | 200 kg rod @ 60 + freight ₹2,500 (G/L 50200) | GRN-801 | Item line plus a G/L (non-stock) line on one invoice | A6 |
+| F | PO-1006 | Pune Fasteners | 1000 bolts @ 12 | GRN-802 (1000) | Invoice at ₹12.50: price variance above the 2% tolerance → debit note | A6, A7 |
+| G | PO-1007 | Pune Fasteners | 500 nuts @ 5 | GRN-803 (500, **already invoiced**) | Everything already billed: a new invoice is a duplicate / over-billing | A5, A6 |
+| H | PO-1008 | Shree Packaging | 2000 cartons @ 18 (HSN 481910, GST 5%) | GRN-804 (2000) | MSME vendor: payment due within 45 days, escalation | A8 |
+| I | PO-1009 | Deccan Traders | 20 plates @ 1150 | GRN-805 (20) | Vendor GSTIN cancelled → GST exception, ITC on hold | A5, A8 |
+| J | PO-1010 | Apex Steel | 15,000 kg rod @ 62 | GRN-806 (15,000) | Large invoice (Rs 10,97,400): the finance head approves | A7 |
+
+Bank-change fraud (Apex Steel): an invoice with a bank account other than …9087 → critical
+exception for the vendor master team (A5).
+
+## Sample invoices (A4)
+
+`scripts\make_samples.ps1` writes these PDFs to `samples\invoices\` (they are also in the
+repository). Upload them on the Invoices tab: the fake AI reads each one exactly as printed,
+except the poor scan, which it reads badly on purpose. Made by `backend\app\samples\invoices.py`.
+
+| File | Vendor | Invoice | Total (Rs) | Tests |
+|---|---|---|---|---|
+| A_Apex_INV-2026-778.pdf | Apex Steel | INV/2026/778 for PO-1001 | 1,27,440 | Worked example, IGST, matches both GRNs |
+| BC_PuneFasteners_PF-1150.pdf | Pune Fasteners | PF/26-27/1150 for PO-1002 + PO-1003 | 11,328 | Clean, CGST + SGST, one invoice for two POs, auto-approve |
+| D_BrightIT_BIT-0412.pdf | Bright IT | BIT/0412 for PO-1004 | 70,800 | Services (SAC 998313), billed to our Bengaluru GSTIN, no receipt yet |
+| E_Apex_INV-2026-801.pdf | Apex Steel | INV/2026/801 for PO-1005 | 17,110 | Item line + freight line |
+| F_PuneFasteners_PF-1163.pdf | Pune Fasteners | PF/26-27/1163 for PO-1006 | 14,750 | Rate 12.50 vs PO 12.00: price variance |
+| G_PuneFasteners_PF-1170.pdf | Pune Fasteners | PF/26-27/1170 for PO-1007 | 2,950 | Already invoiced in BC: over-billing |
+| H_ShreePackaging_SPI-2291.pdf | Shree Packaging | SPI/2291 for PO-1008 | 37,800 | Cartons at 5% GST (since 22-09-2025), MSME vendor, 45-day due date |
+| I_DeccanTraders_DT-118.pdf | Deccan Traders | DT-118 for PO-1009 | 27,140 | GSTIN cancelled (A5) |
+| X_Apex_INV-2026-812_new_bank.pdf | Apex Steel | INV/2026/812 for PO-1001 | 14,160 | New bank account (…4433) + bills the 10 plates never delivered |
+| X_Apex_INV-2026-778_resent.pdf | Apex Steel | INV/2026/778 again | 1,27,440 | Same invoice, different file: marked **Duplicate** |
+| X_PuneFasteners_PF-1151_near_duplicate.pdf | Pune Fasteners | PF/26-27/1151 for PO-1002 + PO-1003 | 11,328 | Same amount and date as PF/26-27/1150: likely duplicate (A5) |
+| X_PuneFasteners_PF-1175_wrong_rate.pdf | Pune Fasteners | PF/26-27/1175 for PO-1006 | 2,688 | Bolts at 12% GST instead of 18%: GST rate exception (A5) |
+| X_PuneFasteners_scan_blurry.pdf | Pune Fasteners | PF/26-27/1187 | 1,416 | Poor scan: date missing, GSTIN and number misread, low confidence |
+| X_Apex_INV-2026-830_large.pdf | Apex Steel | INV/2026/830 for PO-1010 | 10,97,400 | Over Rs 10 lakh: Meera (finance head) approves (A7) |
+| X_ShreePackaging_quotation.pdf | Shree Packaging | Quotation Q-2026-077 | — | Not an invoice |
+
+Each vendor prints dates differently (12-11-2026, 12/11/2026, 12 Nov 2026, 12.11.2026,
+12-Nov-26), which tests our date reading. Any other PDF you upload comes back empty from the
+fake AI, so you can try manual entry.
+
+## What validation (A5) finds
+
+| Sample | Result | Goes to |
+|---|---|---|
+| A, BC, D, E, F, G, H, corrected blurry scan | Validated (F and G are A6 matching problems) | — |
+| I (Deccan Traders) | GST: GSTIN cancelled on 31-10-2026 | Neha (tax), high, 48 h |
+| X-BANK | Bank change (…4433 vs …9087), payment hold; penny drop says R K ENTERPRISES | Rahul (vendor master), critical, 24 h |
+| X-DUP | Exact duplicate of INV/2026/778 (found at upload) | Kavita (AP manager) |
+| X-NEARDUP | Likely duplicate of PF/26-27/1150 (95%) | Kavita (AP manager) |
+| X-RATE | GST rate 12% charged, HSN 7318 is 18% | Neha (tax) |
+
+The fake GST portal says every GSTIN is active except Deccan Traders (cancelled). The fake
+bank (penny drop) knows the vendors' BC accounts and the X-BANK account (held by
+"R K ENTERPRISES").
+
+## What matching (A6) finds
+
+| Sample | Match | Goes to |
+|---|---|---|
+| A, BC, E, H, I | Matched (A: rod from GRN-501 + GRN-502; BC: 500 to PO-1002, 300 to PO-1003; E: freight to the PO's freight line) | Ready for approval |
+| D | Not received on PO-1004 | Ravi (stores): wait for receipt, then `fake_bc.ps1 receive PO-1004 40` + sync → matched |
+| F | Price +4.17% (Rs 500) over 2% | Anita (purchase): accept or debit note (Rs 590 incl. GST) |
+| G | All 500 nuts already invoiced in BC | Ravi (stores) |
+| X-NEARDUP | PF/26-27/1150 already claimed all the bolts | Ravi (stores) |
+| Blurry scan | Finds PO-1006 itself; nothing left if F was matched first | Ravi (stores) |
+
+## What approvals and posting (A7) do
+
+| Sample | Approval | Then |
+|---|---|---|
+| BC, D (after the receipt), E, H | Automatic (strictly clean, under Rs 1 lakh) | Posted in BC |
+| A (Rs 1,27,440) | Suresh | Posted |
+| I (GST waived), F (price difference) | Suresh (not strictly clean) | Posted |
+| F's debit note DN/26-27/0001 (Rs 590) | Kavita | Credit memo posted after F; net payable Rs 14,160 |
+| X-BIG (Rs 10,97,400) | Meera | Posted |
+| G | Reject suggested (nothing could be matched) | Rejected |
+
+## What ITC and MSME (A8) find
+
+GSTR-2B (fake GST portal), November 2026, 27AABCS1234K1ZG:
+
+| Invoice | Result |
+|---|---|
+| A, BC, F, H, X-BIG | Matched |
+| E (INV/2026/801) | Amount differs: Apex reported taxable Rs 14,000 (tax difference Rs 90): ITC at risk |
+| I (DT-118) | Not in 2B (Deccan's GSTIN is cancelled): ITC at risk |
+| PF/26-27/1199 | Not in our books (never received) |
+| G, X-RATE, X-LOW | Not in our books: ours are rejected / still in exception (shown on the row) |
+
+December 2026: D (BIT/0412, 29AABCS1234K1ZC) appears (filed late: November's "not in 2B"
+closes by itself); Pune Fasteners' credit note PF/CN/26-27/014 (Rs 590) links to our debit
+note on F.
+
+MSME: H (SPI/2291, Shree Packaging, micro, 30 days from the receipt) and D (Bright IT, small,
+30 days) get pay-by dates; Deccan Traders is a trader (not covered). Due within 7 days: an
+"MSME payment due" exception for Meera. `scripts\fake_bc.ps1 pay SPI/2291`, then a sync:
+paid, the exception closes.
+
+## Changing the data in tests
+
+```python
+fake = FakeBcClient()
+fake.update(BcEntity.VENDORS, ("SP-V001",), displayName="Apex Steel Ltd")   # edit
+fake.add(BcEntity.PURCHASE_RECEIPTS, {...})                                 # new record
+fake.remove(BcEntity.PURCHASE_ORDERS, ("PO-1004",))                         # deleted in BC
+```
+
+Each change gets a later `lastModifiedDateTime`, so a "changes only" sync picks it up, just as
+with real BC.

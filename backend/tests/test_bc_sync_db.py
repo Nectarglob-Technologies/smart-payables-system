@@ -17,6 +17,7 @@ from app.db.session import get_engine
 from app.integrations.bc.base import BcEntity
 from app.integrations.bc.fake import FakeBcClient
 from app.services.bc_sync import sql as q
+from app.services.bc_sync.mapping import gstin_check_char
 from app.services.bc_sync.sync import BcConnection, BcSync
 
 pytestmark = pytest.mark.db
@@ -59,6 +60,28 @@ def bc_connection(session: Session) -> BcConnection:
     return BcConnection(connection_id, company_id, "Pytest Co", "fake")
 
 
+def _fake() -> FakeBcClient:
+    """The fake BC, but with our company GSTINs changed to pytest-only ones.
+
+    A GSTIN can belong to only one company in the database. Your local company (from
+    seed_local + sync) already owns the fake's real ones, so the test company would get
+    "belongs to another company: skipped" and the gst_setup step would end "partial".
+    """
+    fake = FakeBcClient()
+    for old in [r["gstRegistrationNo"] for r in fake.fetch(BcEntity.COMPANY_GST_REGISTRATIONS)]:
+        record = next(
+            r
+            for r in fake.fetch(BcEntity.COMPANY_GST_REGISTRATIONS)
+            if r["gstRegistrationNo"] == old
+        )
+        first14 = f"{old[:2]}AAPCZ9999Q1Z"
+        record["gstRegistrationNo"] = first14 + gstin_check_char(first14)
+        del record["id"]
+        fake.remove(BcEntity.COMPANY_GST_REGISTRATIONS, (old,))
+        fake.add(BcEntity.COMPANY_GST_REGISTRATIONS, record)
+    return fake
+
+
 def _sync(session: Session, fake: FakeBcClient, conn: BcConnection, mode: str = "delta") -> BcSync:
     sync = BcSync(session, fake, conn, bank_hash_key=KEY, commit=False)
     summary = sync.run(mode)  # type: ignore[arg-type]
@@ -81,17 +104,17 @@ def _count(session: Session, table: str, company_id: uuid.UUID) -> int:
 
 
 EXPECTED = {
-    "vendor": 3,
-    "item": 4,
-    "purchase_order": 4,
-    "purchase_order_line": 5,
-    "goods_receipt": 4,
-    "goods_receipt_line": 5,
+    "vendor": 5,
+    "item": 6,
+    "purchase_order": 10,
+    "purchase_order_line": 12,
+    "goods_receipt": 10,
+    "goods_receipt_line": 12,
 }
 
 
 def test_first_sync_copies_every_scenario(session: Session, bc_connection: BcConnection) -> None:
-    _sync(session, FakeBcClient(), bc_connection)
+    _sync(session, _fake(), bc_connection)
     assert {t: _count(session, t, bc_connection.company_id) for t in EXPECTED} == EXPECTED
 
     # Scenario A: rod line linked to both GRNs, 1000 received; plates 40 of 50.
@@ -112,7 +135,7 @@ def test_first_sync_copies_every_scenario(session: Session, bc_connection: BcCon
 
 
 def test_bank_accounts_are_fingerprints_only(session: Session, bc_connection: BcConnection) -> None:
-    _sync(session, FakeBcClient(), bc_connection)
+    _sync(session, _fake(), bc_connection)
     row = session.execute(
         text(
             "SELECT b.account_hash, b.account_last4 FROM pay.vendor_bank_account b "
@@ -125,7 +148,7 @@ def test_bank_accounts_are_fingerprints_only(session: Session, bc_connection: Bc
 
 
 def test_second_sync_changes_nothing(session: Session, bc_connection: BcConnection) -> None:
-    fake = FakeBcClient()
+    fake = _fake()
     _sync(session, fake, bc_connection, "full")
     summary = BcSync(session, fake, bc_connection, bank_hash_key=KEY, commit=False).run("delta")
     assert all(s.records_read == 0 for s in summary.steps)  # nothing changed in "BC"
@@ -135,7 +158,7 @@ def test_second_sync_changes_nothing(session: Session, bc_connection: BcConnecti
 
 
 def test_delta_picks_up_a_change(session: Session, bc_connection: BcConnection) -> None:
-    fake = FakeBcClient()
+    fake = _fake()
     _sync(session, fake, bc_connection)
     fake.update(BcEntity.VENDORS, ("SP-V001",), displayName="Apex Steel Ltd")
     summary = BcSync(session, fake, bc_connection, bank_hash_key=KEY, commit=False).run("delta")
@@ -149,7 +172,7 @@ def test_delta_picks_up_a_change(session: Session, bc_connection: BcConnection) 
 
 
 def test_changed_bank_account_is_flagged(session: Session, bc_connection: BcConnection) -> None:
-    fake = FakeBcClient()
+    fake = _fake()
     _sync(session, fake, bc_connection)
     fake.update(BcEntity.VENDOR_BANK_ACCOUNTS, ("SP-V001", "MAIN"), bankAccountNo="99988877774421")
     summary = BcSync(session, fake, bc_connection, bank_hash_key=KEY, commit=False).run("delta")
@@ -173,7 +196,7 @@ def test_changed_bank_account_is_flagged(session: Session, bc_connection: BcConn
 def test_new_receipt_updates_received_quantity(
     session: Session, bc_connection: BcConnection
 ) -> None:
-    fake = FakeBcClient()
+    fake = _fake()
     _sync(session, fake, bc_connection)
     fake.update(BcEntity.PURCHASE_ORDER_LINES, ("PO-1004", 10000), quantityReceived=Decimal(40))
     fake.add(BcEntity.PURCHASE_RECEIPTS, {"number": "GRN-701", "vendorNumber": "SP-V003",
@@ -192,13 +215,13 @@ def test_new_receipt_updates_received_quantity(
         {"c": bc_connection.company_id},
     ).scalar_one()
     assert received == Decimal(40)
-    assert _count(session, "goods_receipt", bc_connection.company_id) == 5
+    assert _count(session, "goods_receipt", bc_connection.company_id) == 11
 
 
 def test_full_sync_closes_orders_gone_from_bc(
     session: Session, bc_connection: BcConnection
 ) -> None:
-    fake = FakeBcClient()
+    fake = _fake()
     _sync(session, fake, bc_connection)
     fake.remove(BcEntity.PURCHASE_ORDERS, ("PO-1002",))
     _sync(session, fake, bc_connection, "full")
@@ -210,11 +233,19 @@ def test_full_sync_closes_orders_gone_from_bc(
 
 
 def test_every_run_is_recorded(session: Session, bc_connection: BcConnection) -> None:
-    _sync(session, FakeBcClient(), bc_connection)
+    _sync(session, _fake(), bc_connection)
     runs = session.execute(
         text(q.LIST_RUNS), {"connection_id": bc_connection.id, "limit": 20}
     ).all()
     assert sorted(r.entity for r in runs) == sorted(
-        ["gst_setup", "vendor", "vendor_bank_account", "item", "purchase_order", "goods_receipt"]
+        [
+            "gst_setup",
+            "vendor",
+            "vendor_bank_account",
+            "item",
+            "purchase_order",
+            "goods_receipt",
+            "vendor_ledger",
+        ]
     )
     assert {r.status for r in runs} == {"succeeded"}

@@ -39,13 +39,19 @@ scripts\test.ps1 -Integration   # + tests against your local database
 
 | Command | Does |
 |---|---|
+| `scripts\dev.ps1` | Starts API, worker and web app, each in its own window |
 | `scripts\run_api.ps1` | API at http://localhost:8000 (docs at /docs) |
+| `scripts\run_worker.ps1` | Background worker: runs queued jobs and the repeating BC sync |
 | `scripts\run_web.ps1` | Web app at http://localhost:5173 (start the API first, in another window) |
 | `scripts\test.ps1` | Tests (`-Integration` adds the database tests) |
 | `scripts\lint.ps1` | ruff + mypy (`-Fix` to auto-fix) |
 | `scripts\migrate.ps1` | Apply database migrations (`-Show` for the current version) |
-| `scripts\seed_local.ps1` | Create our test company and its BC connection (rerun after changing `BC_MODE`) |
+| `scripts\seed_local.ps1` | Test company, BC connection, demo users, default rules, repeating jobs (safe to rerun) |
+| `scripts\reset_local.ps1` | Delete all local data, then seed and sync again (local only) |
 | `scripts\sync_bc.ps1` | Copy BC data into the database (`-Full` reads everything) |
+| `scripts\fake_bc.ps1 receive PO-1004 40` | Fake BC only: pretend goods were received (then `sync_bc.ps1`) |
+| `scripts\fake_bc.ps1 fail-next-posting` | Fake BC only: the next posting to BC fails |
+| `scripts\make_samples.ps1` | Write the sample invoice PDFs to `samples\invoices\` (to upload on the Invoices tab) |
 | `scripts\bc_check.ps1` | Test each BC API against the contract (no database needed) |
 
 Run a single Python command in the backend environment: `cd backend; uv run python ...`.
@@ -61,6 +67,42 @@ scripts\migrate.ps1        # once: applies migration 0002
 scripts\seed_local.ps1     # once: creates "Smart Payables Test Co" and its BC connection
 scripts\sync_bc.ps1        # or "Sync now" on the BC sync tab of the web app
 ```
+
+## Invoices (intake, extraction, review)
+
+See `docs\invoice_intake.md`. Upload on the Invoices tab, the worker reads each file with
+the AI (`AI_PROVIDER=fake` for now), then review, correct and submit.
+
+## Validation and exceptions
+
+See `docs\validation.md`. Submitted invoices are checked automatically (GST, duplicates,
+bank change); problems become exceptions on the Exceptions tab for the right team.
+
+## Matching
+
+See `docs\matching.md`. Validated invoices are matched to PO lines and goods receipts;
+price and quantity differences go to purchase and stores. `scripts\fake_bc.ps1 receive`
+pretends goods arrived in BC.
+
+## Approvals, debit notes, posting
+
+See `docs\approvals.md`. Ready invoices are approved (automatically, by an approver or the
+finance head), debit notes are created from "debit note" decisions, and approved documents
+are posted to BC. `scripts\fake_bc.ps1 fail-next-posting` tests posting failures.
+
+## ITC, MSME, escalation
+
+See `docs\itc_msme.md`. The GSTR-2B is fetched and reconciled with our invoices (ITC tab);
+ITC at risk goes to the tax team, who decide (nothing is held automatically). MSME vendors'
+45/15-day payment deadlines are tracked from the goods receipt (MSME tab), with payments from
+BC. Overdue exceptions escalate to the AP manager, then the finance head; "Needs me" in the
+header shows what's waiting. `scripts\fake_bc.ps1 pay SPI/2291` pretends a payment in BC.
+
+## Platform: users, jobs, activity log, rules
+
+See `docs\platform.md` (the demo users and their roles, how jobs retry, what the activity log
+records, how rule tables work) and `docs\test_scenarios.md` (the fake BC test data, scenario
+by scenario, and which phase uses each one).
 
 ## Rules
 
@@ -79,3 +121,6 @@ scripts\sync_bc.ps1        # or "Sync now" on the BC sync tab of the web app
 | `/health/ready` says unreachable | Check `DB_*` in `backend\.env`; is PostgreSQL running? |
 | `password authentication failed` in migrate | `DB_OWNER_PASSWORD` in `backend\.env` is wrong |
 | Web page says API not reachable | Start `scripts\run_api.ps1` first |
+| Jobs stay "queued" | Start `scripts\run_worker.ps1` (restart it after code changes) |
+| `Unknown user …` / `isn't set up yet` | Run `scripts\seed_local.ps1` |
+| `Needs one of these roles` | Switch user at the top right (e.g. Admin) |

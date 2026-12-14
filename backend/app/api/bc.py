@@ -10,17 +10,17 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings
-from app.db.session import get_session
+from app.api.deps import SessionDep, SettingsDep, require_roles
+from app.core.users import CurrentUser
 from app.integrations.bc.base import BcClient
 from app.integrations.bc.factory import get_bc_client
+from app.services import audit
 from app.services.bc_sync import sql as q
 from app.services.bc_sync.sync import BcConnection, BcSync, load_connection
+from app.services.matching import sql as mq
+from app.services.matching.service import requeue_waiting
 
 router = APIRouter(prefix="/api/v1", tags=["business-central"])
-
-SessionDep = Annotated[Session, Depends(get_session)]
-SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 def get_client(settings: SettingsDep) -> BcClient:
@@ -89,6 +89,10 @@ class VendorOut(BaseModel):
     ifsc: str | None
     is_blocked: bool
     synced_at: datetime
+    msme_category: str = "none"
+    msme_activity: str | None = None
+    udyam_no: str | None = None
+    payment_terms_days: int | None = None
 
 
 class OrderLineOut(BaseModel):
@@ -98,6 +102,7 @@ class OrderLineOut(BaseModel):
     qty_ordered: Decimal
     qty_received: Decimal
     qty_invoiced: Decimal
+    qty_claimed: Decimal = Decimal(0)  # by our invoices not yet posted to BC (A6)
     unit_cost: Decimal
     hsn_sac_code: str | None
 
@@ -156,11 +161,27 @@ def run_sync(
     settings: SettingsDep,
     connection: ConnectionDep,
     client: Annotated[BcClient, Depends(get_client)],
+    user: Annotated[CurrentUser, Depends(require_roles("ap_manager"))],
     mode: Literal["full", "delta"] = "delta",
 ) -> SyncResult:
     summary = BcSync(session, client, connection, bank_hash_key=settings.bank_hash_key_bytes()).run(
         mode
     )
+    audit.record(
+        session,
+        audit.actor_for(user),
+        "bc.sync",
+        "erp_connection",
+        connection.id,
+        after={
+            "mode": summary.mode,
+            "ok": summary.ok,
+            "written": sum(s.records_written for s in summary.steps),
+        },
+    )
+    if summary.ok:  # new receipts may let waiting invoices match now
+        requeue_waiting(session, user.company)
+    session.commit()
     return SyncResult(
         ok=summary.ok,
         mode=summary.mode,
@@ -191,6 +212,10 @@ def vendors(session: SessionDep, connection: ConnectionDep) -> list[VendorOut]:
             ifsc=r.ifsc,
             is_blocked=r.is_blocked,
             synced_at=r.synced_at,
+            msme_category=r.msme_category,
+            msme_activity=r.msme_activity,
+            udyam_no=r.udyam_no,
+            payment_terms_days=r.payment_terms_days,
         )
         for r in rows
     ]
@@ -200,6 +225,10 @@ def vendors(session: SessionDep, connection: ConnectionDep) -> list[VendorOut]:
 def purchase_orders(session: SessionDep, connection: ConnectionDep) -> list[OrderOut]:
     params = {"company_id": connection.company_id}
     lines: dict[object, list[OrderLineOut]] = defaultdict(list)
+    claimed = {
+        r.purchase_order_line_id: r.claimed
+        for r in session.execute(text(mq.CLAIMED_BY_PO_LINE), params)
+    }
     for r in session.execute(text(q.LIST_ORDER_LINES), params):
         lines[r.purchase_order_id].append(
             OrderLineOut(
@@ -209,6 +238,7 @@ def purchase_orders(session: SessionDep, connection: ConnectionDep) -> list[Orde
                 qty_ordered=r.qty_ordered,
                 qty_received=r.qty_received,
                 qty_invoiced=r.qty_invoiced,
+                qty_claimed=claimed.get(r.id, Decimal(0)),
                 unit_cost=r.unit_cost,
                 hsn_sac_code=r.hsn_sac_code,
             )

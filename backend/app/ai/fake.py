@@ -1,56 +1,62 @@
-"""Fake extractor: always returns the worked example (Apex Steel, INV/2026/778).
+"""Fake extractor: reads the sample invoices from samples\\invoices\\ perfectly (or, for the
+"poor scan" sample, badly, on purpose). Free, offline and predictable.
 
-Free, offline and predictable: used for development and tests. The real providers
-(Azure AI Document Intelligence + Azure OpenAI) arrive in A3 behind the same interface.
+- A sample PDF (footer marker "SP-SAMPLE:<code>") -> exactly what is printed on it, with
+  realistic confidence and field positions.
+- Any other file -> an empty, zero-confidence result, so a person types the data in.
+
+Azure AI Document Intelligence (A4d) follows the same interface.
 """
 
-from decimal import Decimal
+from app.ai.base import DocumentKind, ExtractedInvoice, ExtractedLine, Field
+from app.samples.invoices import Sample, printed_header, printed_lines, render, sample_in
 
-from app.ai.base import ExtractedInvoice, ExtractedLine
+HEADER_CONFIDENCE = 0.97
+LINE_CONFIDENCE = 0.95
 
 
 class FakeInvoiceExtractor:
+    provider = "fake"  # extraction_run.provider
+
     def extract(self, content: bytes, *, filename: str) -> ExtractedInvoice:
         if not content:
             raise ValueError("Empty file")
-        return ExtractedInvoice(
-            vendor_name="Apex Steel Supplies",
-            vendor_gstin="24AAACA5678M1ZD",
-            buyer_gstin="27AABCS1234K1ZG",
-            invoice_no="INV/2026/778",
-            invoice_date="2026-11-12",
-            po_reference="PO-1001",
-            taxable_amount=Decimal("122000.00"),
-            cgst_amount=Decimal("0.00"),
-            sgst_amount=Decimal("0.00"),
-            igst_amount=Decimal("21960.00"),
-            grand_total=Decimal("143960.00"),
-            bank_account_last4="4421",
-            bank_ifsc="HDFC0001234",
-            lines=[
-                ExtractedLine(
-                    line_no=1,
-                    description="MS steel rod 12mm",
-                    hsn_sac_code="7214",
-                    qty=Decimal("1000"),
-                    uom="KG",
-                    unit_price=Decimal("62"),
-                    taxable_amount=Decimal("62000.00"),
-                    gst_rate=Decimal("18"),
-                    igst_amount=Decimal("11160.00"),
-                ),
-                ExtractedLine(
-                    line_no=2,
-                    description="Steel plate 5mm",
-                    hsn_sac_code="7208",
-                    qty=Decimal("50"),
-                    uom="PCS",
-                    unit_price=Decimal("1200"),
-                    taxable_amount=Decimal("60000.00"),
-                    gst_rate=Decimal("18"),
-                    igst_amount=Decimal("10800.00"),
-                ),
-            ],
-            confidence=0.97,
-            provider="fake",
+        sample = sample_in(content)
+        if sample is None:
+            return ExtractedInvoice(
+                "invoice", {}, [], provider="fake", model_id="fake-unknown", pages=1
+            )
+        return _read(sample)
+
+
+def _read(sample: Sample) -> ExtractedInvoice:
+    rendered = render(sample)
+    fields: dict[str, Field] = {}
+    for name, value in printed_header(sample).items():
+        if name in sample.missing:
+            continue
+        fields[name] = Field(
+            sample.misread.get(name, value),
+            sample.confidence.get(name, HEADER_CONFIDENCE),
+            page=1,
+            box=rendered.header_boxes.get(name),
         )
+    lines = []
+    for values, boxes in zip(printed_lines(sample), rendered.line_boxes, strict=True):
+        lines.append(
+            ExtractedLine(
+                {
+                    name: Field(
+                        value,
+                        sample.confidence.get(f"line.{name}", LINE_CONFIDENCE),
+                        page=1,
+                        box=boxes.get(name),
+                    )
+                    for name, value in values.items()
+                }
+            )
+        )
+    kind: DocumentKind = "invoice" if sample.is_invoice else "not_an_invoice"
+    return ExtractedInvoice(
+        kind, fields, lines, provider="fake", model_id=f"fake-{sample.code}", pages=1
+    )
