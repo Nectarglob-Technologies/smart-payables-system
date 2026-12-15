@@ -5,6 +5,7 @@
       "name": "Smart Payables sandbox",
       "type": "al",
       "request": "launch",
+      "tenant": "93411ca0-bc94-4917-b2f9-9bdbbed60724",
       "environmentType": "Sandbox",
       "environmentName": "BC-Project2-Dev",
       "startupObjectId": 27,

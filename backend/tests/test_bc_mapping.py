@@ -160,3 +160,19 @@ def test_odata_encoded_option_names_are_decoded() -> None:
         {"documentNumber": "PO-1", "lineNo": 10000, "lineType": "G_x002F_L_x0020_Account"}
     )
     assert line is not None and line["line_type"] == "gl_account"
+
+
+def test_order_and_receipt_lines_carry_location_and_dimensions() -> None:
+    """B0: Division/Location come from BC's order and receipt lines."""
+    fake = FakeBcClient()
+    po_line = next(iter(fake.fetch(BcEntity.PURCHASE_ORDER_LINES)))
+    row, _ = mapping.map_purchase_order_line(po_line)
+    assert row is not None
+    assert (row["location_code"], row["dimension_1_code"], row["dimension_2_code"]) == (
+        "PUNE",
+        "AUTO",
+        None,
+    )
+    receipt_line = next(iter(fake.fetch(BcEntity.PURCHASE_RECEIPT_LINES)))
+    row, _ = mapping.map_purchase_receipt_line(receipt_line)
+    assert row is not None and row["location_code"] == "PUNE"

@@ -98,3 +98,52 @@ def test_unknown_company_explains_itself() -> None:
     client = HttpBcClient(_settings(), http=httpx.Client(transport=httpx.MockTransport(no_company)))
     with pytest.raises(BcError, match="BC_COMPANY_NAME"):
         list(client.fetch(BcEntity.VENDORS))
+
+
+class SubscriptionBc:
+    """BC's subscriptions API: records what is sent, answers like BC."""
+
+    def __init__(self) -> None:
+        self.calls: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        url = str(request.url)
+        if "login.microsoftonline.com" in url:
+            return httpx.Response(200, json={"access_token": "token-1"})
+        if "/api/v2.0/companies" in url:
+            return httpx.Response(200, json={"value": [{"id": COMPANY_ID}]})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        body = json.loads(request.content) if request.content else {}
+        return httpx.Response(
+            200 if request.method != "POST" else 201,
+            json={
+                "subscriptionId": "sub-1",
+                "expirationDateTime": "2026-12-18T10:00:00Z",
+                "@odata.etag": 'W/"1"',
+                **body,
+            },
+        )
+
+
+def test_webhook_subscription_calls() -> None:
+    """B0: create, renew (PATCH with If-Match) and delete go to the connector's subscriptions."""
+    bc = SubscriptionBc()
+    client = HttpBcClient(
+        _settings(), http=httpx.Client(transport=httpx.MockTransport(bc)), sleep=lambda _: None
+    )
+    created = client.create_subscription(
+        BcEntity.VENDORS, "https://hooks.example.com/bc/webhook", "s3cret-state-value"
+    )
+    post = next(c for c in bc.calls if c.method == "POST" and "subscriptions" in str(c.url))
+    assert str(post.url).endswith("/api/smartpayables/ap/v1.0/subscriptions")
+    sent = json.loads(post.content)
+    assert sent["resource"] == f"/api/smartpayables/ap/v1.0/companies({COMPANY_ID})/vendors"
+    assert sent["clientState"] == "s3cret-state-value"
+    client.renew_subscription(created)
+    patch = next(c for c in bc.calls if c.method == "PATCH")
+    assert str(patch.url).endswith("/subscriptions('sub-1')")
+    assert patch.headers["If-Match"] == 'W/"1"'
+    client.delete_subscription(created)
+    assert any(c.method == "DELETE" for c in bc.calls)

@@ -1,7 +1,7 @@
 # Smart Payables Connector (BC extension)
 
 `bc-extension\` is the part of Smart Payables that runs **inside** Business Central. It
-publishes eight **read-only** APIs that the backend sync reads (fields: `docs\bc_api_contract.md`).
+publishes ten **read-only** APIs (eight in version 1.0) that the backend sync reads (fields: `docs\bc_api_contract.md`).
 It contains no business logic and never changes data. Customers will install this extension;
 `bc-test-data\` is for development only.
 
@@ -15,6 +15,12 @@ It contains no business logic and never changes data. Customers will install thi
 | `purchaseOrderLines` | Purchase Line (orders) | 50125 |
 | `purchaseReceipts` | Purch. Rcpt. Header | 50126 |
 | `purchaseReceiptLines` | Purch. Rcpt. Line | 50127 |
+| `postedPurchaseInvoices` (1.1) | Vendor Ledger Entry (invoices) | 50128 |
+| `openPurchaseInvoices` (1.1) | Vendor Ledger Entry (open invoices) | 50129 |
+
+Version 1.1 (B0) also adds a group **"MSME and e-invoicing (Smart Payables)"** to the vendor
+card (table extension 50120 on Vendor), the location and global dimensions on order and receipt
+lines, and webhook support (`docs\bc_realtime.md`).
 
 Address: `https://api.businesscentral.dynamics.com/v2.0/{tenant}/BC-Project2-Dev/api/smartpayables/ap/v1.0/companies({companyId})/{entity set}`
 
@@ -43,7 +49,7 @@ On BC's **Microsoft Entra Applications** page, open the backend's app (see
 
 | Permission set | Why |
 |---|---|
-| `SP CONNECTOR READ` | The eight APIs and the tables they read |
+| `SP CONNECTOR READ` | The ten APIs and the tables they read (incl. vendor ledger, payment terms) |
 | `D365 READ` | Read access to the India GST tables, which this extension doesn't name |
 
 ## Test it

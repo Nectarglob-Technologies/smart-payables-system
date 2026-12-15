@@ -291,6 +291,7 @@ def map_purchase_order_line(record: BcRecord) -> Mapped:
         "hsn_sac_code": text(record.get("hsnSacCode"), 8) or None,
         "gst_group_code": optional_text(record.get("gstGroupCode")),
         "expected_receipt_date": bc_date(record.get("expectedReceiptDate")),
+        **dimensions(record),
     }, []
 
 
@@ -328,4 +329,14 @@ def map_purchase_receipt_line(record: BcRecord) -> Mapped:
         "qty_received": quantity,
         "qty_invoiced": decimal(record.get("quantityInvoiced")),
         "unit_cost": decimal(record.get("directUnitCost")),
+        **dimensions(record),
     }, []
+
+
+def dimensions(record: BcRecord) -> dict[str, str | None]:
+    """BC location code and the two global dimensions of an order or receipt line (B0)."""
+    return {
+        "location_code": optional_text(record.get("locationCode")),
+        "dimension_1_code": optional_text(record.get("shortcutDimension1Code")),
+        "dimension_2_code": optional_text(record.get("shortcutDimension2Code")),
+    }

@@ -23,6 +23,7 @@ def test_counts_match_docs() -> None:
         BcEntity.PURCHASE_RECEIPTS: 10,
         BcEntity.PURCHASE_RECEIPT_LINES: 12,
         BcEntity.POSTED_PURCHASE_INVOICES: 0,  # until something is posted (A7/A8)
+        BcEntity.OPEN_PURCHASE_INVOICES: 0,
     }
 
 
@@ -136,3 +137,24 @@ def test_posting_is_idempotent_and_marks_receipts_invoiced(tmp_path: Path) -> No
         ).posted_no
         == "PPCM-0001"
     )
+
+
+def test_open_invoices_view_shows_only_unpaid_invoices(tmp_path: Path) -> None:
+    """B0: openPurchaseInvoices lists posted invoices with something still owed."""
+    changes = tmp_path / "changes.json"
+    fake = FakeBcClient(changes_file=changes)
+    fake.post_purchase_invoice(
+        {
+            "idempotency_key": "post_purchase_invoice:test",
+            "vendor_no": "SP-V004",
+            "vendor_invoice_no": "SPI/TEST",
+            "total": "1000.00",
+            "lines": [],
+        }
+    )
+    fake = FakeBcClient(changes_file=changes)
+    assert [r["vendorInvoiceNo"] for r in fake.fetch(BcEntity.OPEN_PURCHASE_INVOICES)] == [
+        "SPI/TEST"
+    ]
+    fake.pay("SPI/TEST")
+    assert list(FakeBcClient(changes_file=changes).fetch(BcEntity.OPEN_PURCHASE_INVOICES)) == []

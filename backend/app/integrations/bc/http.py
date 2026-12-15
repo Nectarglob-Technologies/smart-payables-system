@@ -94,9 +94,26 @@ class HttpBcClient:
         return self._company_id
 
     def _get(self, url: str, params: dict[str, str] | None) -> dict[str, Any]:
+        return self._request("GET", url, params=params)
+
+    def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         refreshed = False
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            response = self._http.get(url, params=params, headers=self._headers())
+            response = self._http.request(
+                method,
+                url,
+                params=params,
+                json=json_body,
+                headers={**self._headers(), **(headers or {})},
+            )
             if response.status_code == 401 and not refreshed:
                 self._token = None  # expired token: log in again once
                 refreshed = True
@@ -106,9 +123,70 @@ class HttpBcClient:
                 continue
             if response.status_code >= 400:
                 raise BcError(_describe_error(response))
+            if not response.text:
+                return {}
             body: dict[str, Any] = json.loads(response.text, parse_float=Decimal)
             return body
         raise BcError(f"BC kept answering busy after {MAX_ATTEMPTS} attempts: {url}")
+
+    # ------------------------------------------------------------------ webhooks (B0)
+
+    def resource_path(self, entity: BcEntity) -> str:
+        """What a webhook subscription watches: one of the connector's API entity sets."""
+        s = self._settings
+        return (
+            f"/api/{s.bc_api_publisher}/{s.bc_api_group}/{s.bc_api_version}"
+            f"/companies({self.company_id()})/{entity}"
+        )
+
+    def list_subscriptions(self) -> list[dict[str, Any]]:
+        body = self._request("GET", self._subscriptions_url())
+        return list(body.get("value", []))
+
+    def create_subscription(
+        self, entity: BcEntity, notification_url: str, client_state: str
+    ) -> dict[str, Any]:
+        """BC calls notification_url with a validation token before saying yes (handshake):
+        the webhook listener must be running and reachable."""
+        return self._request(
+            "POST",
+            self._subscriptions_url(),
+            json_body={
+                "notificationUrl": notification_url,
+                "resource": self.resource_path(entity),
+                "clientState": client_state,
+            },
+        )
+
+    def renew_subscription(self, subscription: dict[str, Any]) -> dict[str, Any]:
+        """Subscriptions expire after 3 days; a PATCH renews them (with another handshake)."""
+        return self._request(
+            "PATCH",
+            self._subscription_url(subscription),
+            json_body={
+                "notificationUrl": subscription["notificationUrl"],
+                "resource": subscription["resource"],
+                "clientState": subscription.get("clientState", ""),
+            },
+            headers={"If-Match": str(subscription.get("@odata.etag", "*"))},
+        )
+
+    def delete_subscription(self, subscription: dict[str, Any]) -> None:
+        self._request(
+            "DELETE",
+            self._subscription_url(subscription),
+            headers={"If-Match": str(subscription.get("@odata.etag", "*"))},
+        )
+
+    def _subscriptions_url(self) -> str:
+        s = self._settings
+        return (
+            f"{self._root}/api/{s.bc_api_publisher}/{s.bc_api_group}/{s.bc_api_version}"
+            "/subscriptions"
+        )
+
+    def _subscription_url(self, subscription: dict[str, Any]) -> str:
+        return f"{self._subscriptions_url()}('{subscription['subscriptionId']}')"
 
     def _headers(self) -> dict[str, str]:
         if self._token is None:

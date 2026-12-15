@@ -249,15 +249,30 @@ class BcSync:
                 )
 
     def _sync_payments(self, result: StepResult, mode: SyncMode) -> None:
-        """What's been paid on our posted invoices (MSME payment deadlines, A8)."""
-        try:
-            records = list(self._fetch(BcEntity.POSTED_PURCHASE_INVOICES, mode, result))
-        except Exception as exc:
-            if "404" in str(exc):  # page not in the connector extension yet
-                result.warnings.append("posted invoices / payments not available from BC yet")
-                return
-            raise
-        for record in records:
+        """What's been paid on our posted invoices (MSME payment deadlines, A8).
+
+        Invoices changed since the last run (e.g. closed by a payment), plus every invoice
+        still open: a part payment adds an application in BC without changing the invoice's
+        own ledger entry, so a delta read alone would miss it (B0).
+        """
+        records: dict[str, BcRecord] = {}
+        for entity in (BcEntity.POSTED_PURCHASE_INVOICES, BcEntity.OPEN_PURCHASE_INVOICES):
+            try:
+                fetched = (
+                    self._fetch(entity, mode, result)
+                    if entity == BcEntity.POSTED_PURCHASE_INVOICES
+                    else self._fetch_all(entity, result)
+                )
+            except Exception as exc:
+                if "404" in str(exc):  # page not in this connector version yet
+                    result.warnings.append(
+                        f"{entity}: not available from BC yet (connector 1.1 adds it)"
+                    )
+                    continue
+                raise
+            for record in fetched:
+                records[str(record.get("number"))] = record
+        for record in records.values():
             row, warnings = mapping.map_posted_invoice(record)
             result.warnings += warnings
             if row is None:
@@ -339,6 +354,12 @@ class BcSync:
                 entity=entity.value,
                 cursor_value=mapping.cursor_text(newest),
             )
+        return records
+
+    def _fetch_all(self, entity: BcEntity, result: StepResult) -> list[BcRecord]:
+        """Reads every record of a view that is always read in full (no cursor)."""
+        records = list(self.client.fetch(entity, None))
+        result.records_read += len(records)
         return records
 
     # ------------------------------------------------------------------ small helpers

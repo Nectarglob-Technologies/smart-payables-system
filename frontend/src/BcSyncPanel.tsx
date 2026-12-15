@@ -36,7 +36,36 @@ interface BcStatus {
   last_success_at: string | null;
   last_error: string | null;
   recent_runs: SyncRun[];
+  webhooks?: {
+    enabled: boolean;
+    listener: string | null;
+    last_notification_at: string | null;
+    checked_at: string | null;
+    subscriptions: { entity: string; action: string; expires?: string; error?: string }[];
+  } | null;
 }
+
+interface QualityCheck {
+  code: string;
+  severity: "error" | "warning" | "info";
+  title: string;
+  why: string;
+  count: number;
+  examples: string[];
+}
+
+interface Quality {
+  totals: Record<string, number>;
+  checks: QualityCheck[];
+  errors: number;
+  warnings: number;
+}
+
+const SEVERITY_COLOR: Record<QualityCheck["severity"], "danger" | "warning" | "informative"> = {
+  error: "danger",
+  warning: "warning",
+  info: "informative",
+};
 
 interface SyncResult {
   ok: boolean;
@@ -56,6 +85,7 @@ export default function BcSyncPanel() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SyncResult | null>(null);
+  const [quality, setQuality] = useState<Quality | null>(null);
 
   const load = useCallback(() => {
     getJson<BcStatus>("/api/v1/bc/status")
@@ -64,6 +94,9 @@ export default function BcSyncPanel() {
         setError(null);
       })
       .catch((e: ApiError) => setError(e.message));
+    getJson<Quality>("/api/v1/bc/quality")
+      .then(setQuality)
+      .catch(() => setQuality(null));
   }, []);
 
   useEffect(load, [load]);
@@ -109,6 +142,37 @@ export default function BcSyncPanel() {
         </Card>
       )}
 
+      {status?.webhooks && (
+        <Card style={{ maxWidth: 640 }}>
+          <Body1>
+            <b>Change notifications from BC</b>{" "}
+            <Badge color={status.webhooks.enabled ? "success" : "informative"}>
+              {status.webhooks.enabled ? "webhooks on" : "polling only"}
+            </Badge>
+          </Body1>
+          {status.webhooks.enabled ? (
+            <>
+              <Caption1>
+                Listener: {status.webhooks.listener} · last notification:{" "}
+                {formatDateTime(status.webhooks.last_notification_at)} · subscriptions checked:{" "}
+                {formatDateTime(status.webhooks.checked_at)}
+              </Caption1>
+              {status.webhooks.subscriptions.map((s) => (
+                <Caption1 key={s.entity}>
+                  {s.entity}: {s.action}
+                  {s.error ? ` (${s.error})` : s.expires ? ` until ${formatDateTime(s.expires)}` : ""}
+                </Caption1>
+              ))}
+            </>
+          ) : (
+            <Caption1>
+              Changes in BC arrive with the regular sync. For changes within a minute, set BC_WEBHOOK_URL
+              (docs\bc_realtime.md).
+            </Caption1>
+          )}
+        </Card>
+      )}
+
       {result && (
         <MessageBar intent={result.ok ? "success" : "error"}>
           <MessageBarBody>
@@ -149,6 +213,33 @@ export default function BcSyncPanel() {
             ))}
           </TableBody>
         </Table>
+      )}
+
+      {quality && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <Body1>
+            <b>Data quality</b> — {quality.totals.vendors} vendors, {quality.totals.items} items,{" "}
+            {quality.totals.open_orders} open orders, {quality.totals.receipts} receipts ·{" "}
+            <Badge color={quality.errors ? "danger" : "success"}>{quality.errors} errors</Badge>{" "}
+            <Badge color={quality.warnings ? "warning" : "success"}>{quality.warnings} warnings</Badge>
+          </Body1>
+          <Caption1>What in the BC data will stop invoices from matching or being checked. Fix it in BC, then sync.</Caption1>
+          {quality.checks
+            .filter((c) => c.count > 0)
+            .map((c) => (
+              <Card key={c.code} style={{ maxWidth: 820 }}>
+                <Body1>
+                  <Badge color={SEVERITY_COLOR[c.severity]}>{c.severity}</Badge> <b>{c.title}</b>: {c.count}
+                </Body1>
+                <Caption1>{c.why}</Caption1>
+                <Caption1>
+                  {c.examples.join(" · ")}
+                  {c.count > c.examples.length ? ` … and ${c.count - c.examples.length} more` : ""}
+                </Caption1>
+              </Card>
+            ))}
+          {quality.checks.every((c) => c.count === 0) && <Caption1>No problems found.</Caption1>}
+        </div>
       )}
     </div>
   );

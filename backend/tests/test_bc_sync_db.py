@@ -249,3 +249,34 @@ def test_every_run_is_recorded(session: Session, bc_connection: BcConnection) ->
         ]
     )
     assert {r.status for r in runs} == {"succeeded"}
+
+
+def test_dimensions_are_copied_and_quality_report_runs(
+    session: Session, bc_connection: BcConnection
+) -> None:
+    """B0: location and dimensions reach our order/receipt lines; the report has no errors."""
+    from app.services.bc_sync import quality
+
+    _sync(session, _fake(), bc_connection, "full")
+    row = session.execute(
+        text(
+            "SELECT l.location_code, l.dimension_1_code FROM pay.purchase_order_line l "
+            "JOIN pay.purchase_order po ON po.id = l.purchase_order_id "
+            "WHERE po.company_id = :c LIMIT 1"
+        ),
+        {"c": bc_connection.company_id},
+    ).one()
+    assert (row.location_code, row.dimension_1_code) == ("PUNE", "AUTO")
+    receipt = session.execute(
+        text(
+            "SELECT rl.location_code FROM pay.goods_receipt_line rl "
+            "JOIN pay.goods_receipt gr ON gr.id = rl.goods_receipt_id "
+            "WHERE gr.company_id = :c LIMIT 1"
+        ),
+        {"c": bc_connection.company_id},
+    ).scalar_one()
+    assert receipt == "PUNE"
+    report = quality.report(session, bc_connection.company_id)
+    assert report["totals"]["vendors"] == 5
+    assert report["errors"] == 0, [c for c in report["checks"] if c["count"]]
+    assert {c["code"] for c in report["checks"]} >= {"pan_several_vendors", "vendor_no_bank"}

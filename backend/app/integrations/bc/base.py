@@ -23,6 +23,23 @@ class BcEntity(StrEnum):
     PURCHASE_RECEIPTS = "purchaseReceipts"
     PURCHASE_RECEIPT_LINES = "purchaseReceiptLines"
     POSTED_PURCHASE_INVOICES = "postedPurchaseInvoices"  # A8: what's been paid (vendor ledger)
+    # B0: the same, only invoices still open (read in full every time: a part payment doesn't
+    # change the invoice's own ledger entry, so it isn't "modified" for a delta read)
+    OPEN_PURCHASE_INVOICES = "openPurchaseInvoices"
+
+
+# Entities BC can push change notifications for (webhooks, B0). Company GST registrations are
+# built in a temporary table inside BC, which webhooks don't support: they're polled only.
+WEBHOOK_ENTITIES: tuple[BcEntity, ...] = (
+    BcEntity.VENDORS,
+    BcEntity.VENDOR_BANK_ACCOUNTS,
+    BcEntity.ITEMS,
+    BcEntity.PURCHASE_ORDERS,
+    BcEntity.PURCHASE_ORDER_LINES,
+    BcEntity.PURCHASE_RECEIPTS,
+    BcEntity.PURCHASE_RECEIPT_LINES,
+    BcEntity.POSTED_PURCHASE_INVOICES,
+)
 
 
 class BcClient(Protocol):

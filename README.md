@@ -90,6 +90,12 @@ See `docs\approvals.md`. Ready invoices are approved (automatically, by an appro
 finance head), debit notes are created from "debit note" decisions, and approved documents
 are posted to BC. `scripts\fake_bc.ps1 fail-next-posting` tests posting failures.
 
+## Real BC data (B0)
+
+See `docs\bc_realtime.md`: your BC sandbox feeds a separate database (`scripts\switch_env.ps1
+fake|bc`), changes arrive within a minute through webhooks (listener on port 8001 behind a
+Cloudflare tunnel), and `scripts\bc_quality.ps1` lists what in the BC data needs fixing.
+
 ## ITC, MSME, escalation
 
 See `docs\itc_msme.md`. The GSTR-2B is fetched and reconciled with our invoices (ITC tab);

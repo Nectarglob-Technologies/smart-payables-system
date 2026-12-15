@@ -16,13 +16,14 @@ send `$filter=lastModifiedDateTime gt {time}`. All APIs are **read-only** (GET).
 | Entity | Fields |
 |---|---|
 | `companyGstRegistrations` | `gstRegistrationNo`, `stateCode`, `gstStateCode`, `description` |
-| `vendors` | `number`, `displayName`, `panNo`, `gstRegistrationNo`, `gstVendorType`, `stateCode`, `email`, `phoneNumber`, `blocked` (`" "`, `Payment`, `All`) |
+| `vendors` | `number`, `displayName`, `panNo`, `gstRegistrationNo`, `gstVendorType`, `stateCode`, `email`, `phoneNumber`, `blocked` (`" "`, `Payment`, `All`); 1.1: `msmeCategory`, `udyamNo`, `msmeActivity`, `msmeWrittenAgreement`, `eInvoiceApplicable`, `paymentTermsCode`, `paymentTermsDays` |
 | `vendorBankAccounts` | `vendorNumber`, `code`, `name`, `bankAccountNo`, `ifscCode` |
 | `items` | `number`, `displayName`, `type`, `baseUnitOfMeasure`, `hsnSacCode`, `gstGroupCode`, `blocked` (boolean) |
 | `purchaseOrders` | `number`, `vendorNumber`, `vendorOrderNo`, `orderDate`, `status` (`Open`, `Released`, `Pending Approval`), `currencyCode` (empty = INR), `amountExcludingTax` |
-| `purchaseOrderLines` | `documentNumber`, `lineNo`, `lineType` (`Item`, `G/L Account`, `Fixed Asset`, `Charge (Item)`, `Resource`; others ignored), `itemNumber`, `glAccountNumber`, `description`, `unitOfMeasure`, `quantity`, `quantityReceived`, `quantityInvoiced`, `directUnitCost`, `lineDiscountPercent`, `hsnSacCode`, `gstGroupCode`, `expectedReceiptDate` |
+| `purchaseOrderLines` | `documentNumber`, `lineNo`, `lineType` (`Item`, `G/L Account`, `Fixed Asset`, `Charge (Item)`, `Resource`; others ignored), `itemNumber`, `glAccountNumber`, `description`, `unitOfMeasure`, `quantity`, `quantityReceived`, `quantityInvoiced`, `directUnitCost`, `lineDiscountPercent`, `hsnSacCode`, `gstGroupCode`, `expectedReceiptDate`; 1.1: `locationCode`, `shortcutDimension1Code`, `shortcutDimension2Code` |
 | `purchaseReceipts` | `number`, `vendorNumber`, `orderNumber`, `postingDate`, `vendorShipmentNo` |
-| `purchaseReceiptLines` | `documentNumber`, `lineNo`, `orderNumber`, `orderLineNo`, `itemNumber`, `description`, `unitOfMeasure`, `quantity`, `quantityInvoiced`, `directUnitCost` |
+| `purchaseReceiptLines` | `documentNumber`, `lineNo`, `orderNumber`, `orderLineNo`, `itemNumber`, `description`, `unitOfMeasure`, `quantity`, `quantityInvoiced`, `directUnitCost`; 1.1: `locationCode`, `shortcutDimension1Code`, `shortcutDimension2Code` |
+| `postedPurchaseInvoices`, `openPurchaseInvoices` (1.1) | `number`, `vendorNumber`, `vendorInvoiceNo`, `postingDate`, `dueDate`, `amountIncludingTax`, `remainingAmount`, `closed`, `lastPaymentDate`, `onHold` (positive amounts; open = still owed) |
 
 **How the sync stores them** (`backend\app\services\bc_sync\`):
 

@@ -21,6 +21,7 @@ from app.jobs.queue import ClaimedJob
 from app.services import audit, escalation
 from app.services.approvals import posting
 from app.services.approvals import service as approvals
+from app.services.bc_sync import webhooks
 from app.services.bc_sync.sync import BcSync, load_connection
 from app.services.invoices.extraction import extract_document
 from app.services.itc import service as itc
@@ -51,6 +52,8 @@ ALWAYS_SCHEDULES: tuple[tuple[str, str, dict[str, Any], int], ...] = (
     ("exceptions-escalate", "exceptions.escalate", {}, 900),
     ("msme-check", "msme.check", {}, 3600),
     ("gstr2b-auto", "gstr2b.auto", {}, 86400),
+    ("bc-webhooks", "bc.webhooks", {}, 6 * 3600),
+    ("bc-sync-full", "bc.sync", {"mode": "full"}, 86400),
 )
 
 
@@ -85,14 +88,18 @@ def bc_sync(ctx: JobContext) -> dict[str, Any]:
     if summary.ok:  # new receipts may let waiting invoices match now
         result["rematch"] = requeue_waiting(ctx.session, ctx.company)
         result["msme"] = msme.check(ctx.session, ctx.company)  # payments may close deadlines
-    audit.record(
-        ctx.session,
-        audit.system_actor(ctx.company, "job"),
-        "bc.sync",
-        "erp_connection",
-        connection.id,
-        after=result,
-    )
+    if ctx.job.payload.get("reason") == "webhook":
+        result["resources"] = ctx.job.payload.get("resources", [])
+    if result["written"] or not summary.ok or summary.mode == "full":
+        # (an empty delta run, e.g. every 15 minutes, isn't worth an activity entry)
+        audit.record(
+            ctx.session,
+            audit.system_actor(ctx.company, "job"),
+            "bc.sync",
+            "erp_connection",
+            connection.id,
+            after=result,
+        )
     if not summary.ok:
         failed = next(s for s in summary.steps if s.status == "failed")
         raise RuntimeError(f"BC sync failed at {failed.step}: {failed.error}")
@@ -146,6 +153,27 @@ def outbox_send(ctx: JobContext) -> dict[str, Any]:
 def approvals_catch_up(ctx: JobContext) -> dict[str, Any]:
     """Creates missing approvals, debit notes and postings (every 5 minutes)."""
     return approvals.catch_up(ctx.session, ctx.company)
+
+
+@handler("bc.webhooks")
+def bc_webhooks(ctx: JobContext) -> dict[str, Any]:
+    """Keeps BC's change notifications alive (every 6 hours; B0). Polling only without a URL."""
+    if not webhooks.webhooks_enabled(ctx.settings):
+        return {"skipped": "BC_MODE isn't sandbox or BC_WEBHOOK_URL is empty: polling only"}
+    connection = load_connection(
+        ctx.session, ctx.settings.sp_tenant_code, ctx.settings.sp_company_name
+    )
+    if connection is None:
+        raise RuntimeError("Company not set up: run scripts\\seed_local.ps1")
+    client = get_bc_client(ctx.settings)
+    report = webhooks.ensure_subscriptions(ctx.session, ctx.settings, connection, client)  # type: ignore[arg-type]
+    if report["failed"]:
+        raise RuntimeError(
+            "Webhook subscriptions failed for "
+            + ", ".join(report["failed"])
+            + ": is scripts\\run_webhook.ps1 running and the tunnel up?"
+        )
+    return report
 
 
 @handler("exceptions.escalate")

@@ -37,7 +37,8 @@ RETURNING id
 
 GET_CONNECTION = """
 SELECT ec.id, ec.company_id, c.name AS company_name, ec.environment_name, ec.status,
-       ec.last_success_at, ec.last_error
+       ec.last_success_at, ec.last_error, ec.last_webhook_at, ec.webhook_subscriptions,
+       ec.webhook_checked_at
 FROM pay.erp_connection ec
 JOIN pay.company c ON c.id = ec.company_id
 JOIN pay.tenant t  ON t.id = c.tenant_id
@@ -214,10 +215,12 @@ UPSERT_PURCHASE_ORDER_LINE = """
 INSERT INTO pay.purchase_order_line
     (purchase_order_id, erp_line_no, line_type, item_id, gl_account_no, description, uom,
      qty_ordered, qty_received, qty_invoiced, unit_cost, line_discount_pct, hsn_sac_code,
-     gst_group_code, expected_receipt_date, synced_at)
+     gst_group_code, expected_receipt_date, location_code, dimension_1_code, dimension_2_code,
+     synced_at)
 VALUES (:purchase_order_id, :erp_line_no, :line_type, :item_id, :gl_account_no, :description,
         :uom, :qty_ordered, :qty_received, :qty_invoiced, :unit_cost, :line_discount_pct,
-        :hsn_sac_code, :gst_group_code, :expected_receipt_date, now())
+        :hsn_sac_code, :gst_group_code, :expected_receipt_date, :location_code,
+        :dimension_1_code, :dimension_2_code, now())
 ON CONFLICT (purchase_order_id, erp_line_no) DO UPDATE SET
     line_type             = EXCLUDED.line_type,
     item_id               = EXCLUDED.item_id,
@@ -232,6 +235,9 @@ ON CONFLICT (purchase_order_id, erp_line_no) DO UPDATE SET
     hsn_sac_code          = EXCLUDED.hsn_sac_code,
     gst_group_code        = EXCLUDED.gst_group_code,
     expected_receipt_date = EXCLUDED.expected_receipt_date,
+    location_code         = EXCLUDED.location_code,
+    dimension_1_code      = EXCLUDED.dimension_1_code,
+    dimension_2_code      = EXCLUDED.dimension_2_code,
     synced_at             = now()
 RETURNING (xmax = 0) AS inserted
 """
@@ -263,13 +269,18 @@ RETURNING (xmax = 0) AS inserted
 UPSERT_GOODS_RECEIPT_LINE = """
 INSERT INTO pay.goods_receipt_line
     (goods_receipt_id, erp_line_no, purchase_order_line_id, item_id, description, uom,
-     qty_received, qty_invoiced, unit_cost, synced_at)
+     qty_received, qty_invoiced, unit_cost, location_code, dimension_1_code, dimension_2_code,
+     synced_at)
 VALUES (:goods_receipt_id, :erp_line_no, :purchase_order_line_id, :item_id, :description,
-        :uom, :qty_received, :qty_invoiced, :unit_cost, now())
+        :uom, :qty_received, :qty_invoiced, :unit_cost, :location_code, :dimension_1_code,
+        :dimension_2_code, now())
 ON CONFLICT (goods_receipt_id, erp_line_no) DO UPDATE SET
     purchase_order_line_id = COALESCE(EXCLUDED.purchase_order_line_id,
                                       pay.goods_receipt_line.purchase_order_line_id),
     qty_invoiced           = EXCLUDED.qty_invoiced,
+    location_code          = EXCLUDED.location_code,
+    dimension_1_code       = EXCLUDED.dimension_1_code,
+    dimension_2_code       = EXCLUDED.dimension_2_code,
     synced_at              = now()
 RETURNING (xmax = 0) AS inserted
 """
@@ -301,7 +312,8 @@ ORDER BY po.po_no
 
 LIST_ORDER_LINES = """
 SELECT pol.id, pol.purchase_order_id, pol.erp_line_no, pol.description, pol.uom, pol.qty_ordered,
-       pol.qty_received, pol.qty_invoiced, pol.unit_cost, pol.hsn_sac_code
+       pol.qty_received, pol.qty_invoiced, pol.unit_cost, pol.hsn_sac_code, pol.location_code,
+       pol.dimension_1_code, pol.dimension_2_code
 FROM pay.purchase_order_line pol
 JOIN pay.purchase_order po ON po.id = pol.purchase_order_id
 WHERE po.company_id = :company_id
@@ -321,5 +333,20 @@ UPDATE_INVOICE_PAYMENT = """
 UPDATE pay.invoice
 SET amount_paid = :amount_paid, payment_status = :payment_status, last_paid_at = :last_paid_at
 WHERE company_id = :company_id AND erp_posted_document_no = :posted_no
+  AND (amount_paid, payment_status, last_paid_at) IS DISTINCT FROM
+      (CAST(:amount_paid AS numeric), CAST(:payment_status AS text),
+       CAST(:last_paid_at AS timestamptz))
 RETURNING id
+"""
+
+# ------------------------------------------------------------------ webhooks (B0)
+
+WEBHOOK_RECEIVED = """
+UPDATE pay.erp_connection SET last_webhook_at = now() WHERE id = :connection_id
+"""
+
+WEBHOOK_STATE = """
+UPDATE pay.erp_connection
+SET webhook_subscriptions = CAST(:subscriptions AS jsonb), webhook_checked_at = now()
+WHERE id = :connection_id
 """

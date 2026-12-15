@@ -38,6 +38,10 @@ page 50125 "SP Purchase Order Line API"
                 field(hsnSacCode; HsnSacCode) { }
                 field(gstGroupCode; GstGroupCode) { }
                 field(expectedReceiptDate; Rec."Expected Receipt Date") { }
+                // B0: where the goods go and the two global dimensions (e.g. Division)
+                field(locationCode; Rec."Location Code") { }
+                field(shortcutDimension1Code; Rec."Shortcut Dimension 1 Code") { }
+                field(shortcutDimension2Code; Rec."Shortcut Dimension 2 Code") { }
                 field(lastModifiedDateTime; Rec.SystemModifiedAt) { }
             }
         }

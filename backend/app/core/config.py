@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     bc_api_group: str = "ap"
     bc_api_version: str = "v1.0"
 
+    # Near-real-time BC changes (B0): BC calls this public HTTPS address (e.g. a Cloudflare
+    # tunnel to scripts\run_webhook.ps1 on port 8001) when a record changes. Empty = polling only.
+    bc_webhook_url: str = ""
+    bc_webhook_secret: SecretStr = SecretStr("")  # sent back by BC with every notification
+
     # Background worker (scripts\run_worker.ps1)
     worker_poll_seconds: float = 2.0
     bc_sync_interval_minutes: int = 15  # how often the worker runs a delta BC sync; 0 = never

@@ -30,6 +30,14 @@ _KEYS: dict[BcEntity, tuple[str, ...]] = {
     BcEntity.PURCHASE_RECEIPTS: ("number",),
     BcEntity.PURCHASE_RECEIPT_LINES: ("documentNumber", "lineNo"),
     BcEntity.POSTED_PURCHASE_INVOICES: ("number",),
+    BcEntity.OPEN_PURCHASE_INVOICES: ("number",),
+}
+
+# Location and the two global dimensions on order/receipt lines (B0): Pune plant, Division AUTO.
+_LINE_DIMENSIONS = {
+    "locationCode": "PUNE",
+    "shortcutDimension1Code": "AUTO",
+    "shortcutDimension2Code": "",
 }
 
 
@@ -219,6 +227,11 @@ class FakeBcClient:
         return "fake (built-in test data)"
 
     def fetch(self, entity: BcEntity, modified_since: str | None = None) -> Iterator[BcRecord]:
+        if entity == BcEntity.OPEN_PURCHASE_INVOICES:  # a filtered view, always read in full
+            for record in self._data[BcEntity.POSTED_PURCHASE_INVOICES]:
+                if not record["closed"]:
+                    yield copy.deepcopy(record)
+            return
         since = _parse(modified_since) if modified_since else None
         for record in self._data[entity]:
             if since is None or _parse(record["lastModifiedDateTime"]) > since:
@@ -310,6 +323,11 @@ class FakeBcClient:
             if posted["posted_no"] == payload["posted_no"]:
                 posted["payment_hold"] = bool(payload["hold"])
                 self._save(saved)
+                self.update(
+                    BcEntity.POSTED_PURCHASE_INVOICES,
+                    (posted["posted_no"],),
+                    onHold="X" if posted["payment_hold"] else "",
+                )
                 return PostedDocument(posted["document_no"], posted["posted_no"])
         raise BcPostingError(f"Posted invoice {payload['posted_no']} not found in BC")
 
@@ -357,6 +375,7 @@ class FakeBcClient:
                 "remainingAmount": total,
                 "closed": False,
                 "lastPaymentDate": "",
+                "onHold": "X" if posted.get("payment_hold") else "",
             },
         )
 
@@ -482,6 +501,9 @@ class FakeBcClient:
                 "quantity": qty,
                 "quantityInvoiced": Decimal(0),
                 "directUnitCost": po_line["directUnitCost"],
+                "locationCode": po_line["locationCode"],
+                "shortcutDimension1Code": po_line["shortcutDimension1Code"],
+                "shortcutDimension2Code": po_line["shortcutDimension2Code"],
             },
         )
         self.update(
@@ -594,6 +616,7 @@ class FakeBcClient:
                     "hsnSacCode": item["hsnSacCode"] if item else line.hsn,
                     "gstGroupCode": item["gstGroupCode"] if item else "SP-S18",
                     "expectedReceiptDate": order_date,
+                    **_LINE_DIMENSIONS,
                 }
                 self.add(e.PURCHASE_ORDER_LINES, record)
                 order_lines[(number, 10000 * index)] = record
@@ -625,6 +648,7 @@ class FakeBcClient:
                         "quantity": _d(qty),
                         "quantityInvoiced": _d(invoiced),
                         "directUnitCost": po_line["directUnitCost"],
+                        **_LINE_DIMENSIONS,
                     },
                 )
 

@@ -32,6 +32,10 @@ page 50127 "SP Purchase Receipt Line API"
                 field(quantity; Rec.Quantity) { }
                 field(quantityInvoiced; Rec."Quantity Invoiced") { }
                 field(directUnitCost; Rec."Direct Unit Cost") { }
+                // B0: where the goods go and the two global dimensions (e.g. Division)
+                field(locationCode; Rec."Location Code") { }
+                field(shortcutDimension1Code; Rec."Shortcut Dimension 1 Code") { }
+                field(shortcutDimension2Code; Rec."Shortcut Dimension 2 Code") { }
                 field(lastModifiedDateTime; Rec.SystemModifiedAt) { }
             }
         }

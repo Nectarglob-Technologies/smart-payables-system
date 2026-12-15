@@ -6,6 +6,8 @@ uv run python -m app.cli worker          run background jobs until Ctrl+C
 uv run python -m app.cli reset-local     empty all local data (keeps tables and reference data)
 uv run python -m app.cli make-samples    write the sample invoice PDFs to samples\\invoices
 uv run python -m app.cli fake-bc receive PO-1004 40   fake BC only: goods received in BC
+uv run python -m app.cli bc-quality      what in the synced BC data needs fixing (B0)
+uv run python -m app.cli bc-webhooks [status|ensure|remove]   BC change notifications (B0)
 """
 
 import argparse
@@ -239,6 +241,84 @@ def fake_bc_pay(invoice_no: str, amount: str | None) -> int:
     return 0
 
 
+def bc_quality() -> int:
+    """Data-quality report on the synced BC data (B0). Read only."""
+    from app.services.bc_sync import quality
+
+    settings = get_settings()
+    with _session_factory()() as session:
+        connection = load_connection(session, settings.sp_tenant_code, settings.sp_company_name)
+        if connection is None:
+            print("Company not set up yet: run scripts\\seed_local.ps1 first.", file=sys.stderr)
+            return 1
+        data = quality.report(session, connection.company_id)
+    totals = data["totals"]
+    print(
+        f"Synced: {totals['vendors']} vendors, {totals['items']} items, "
+        f"{totals['open_orders']} open orders, {totals['receipts']} receipts, "
+        f"{totals['company_gstins']} GSTIN(s) of our company"
+    )
+    for check in data["checks"]:
+        mark = {"error": "ERROR", "warning": "WARN ", "info": "info "}[check["severity"]]
+        state = "OK   " if check["count"] == 0 else mark
+        print(f"  {state} {check['title']}: {check['count']}")
+        if check["count"]:
+            print(f"        why: {check['why']}")
+            for example in check["examples"]:
+                print(f"        - {example}")
+            if check["count"] > len(check["examples"]):
+                print(f"        … and {check['count'] - len(check['examples'])} more")
+    print(f"{data['errors']} error(s), {data['warnings']} warning(s). Fix them in BC, then sync.")
+    return 1 if data["errors"] else 0
+
+
+def bc_webhooks(action: str) -> int:
+    """Webhook subscriptions in BC (B0): status / ensure (create or renew) / remove."""
+    from app.services.bc_sync import webhooks
+
+    settings = get_settings()
+    if settings.bc_mode != "sandbox":
+        print("Webhooks need BC_MODE=sandbox (the fake BC is read directly).", file=sys.stderr)
+        return 1
+    client = get_bc_client(settings)
+    with _session_factory()() as session:
+        connection = load_connection(session, settings.sp_tenant_code, settings.sp_company_name)
+        if connection is None:
+            print("Company not set up yet: run scripts\\seed_local.ps1 first.", file=sys.stderr)
+            return 1
+        try:
+            if action == "remove":
+                removed = webhooks.remove_subscriptions(session, connection, client)  # type: ignore[arg-type]
+                session.commit()
+                print(f"Removed {removed} subscription(s). The regular sync keeps running.")
+                return 0
+            if action == "ensure":
+                report = webhooks.ensure_subscriptions(session, settings, connection, client)  # type: ignore[arg-type]
+                session.commit()
+                for line in report["subscriptions"]:
+                    extra = line.get("error") or line.get("expires") or ""
+                    print(f"  {line['entity']:<24} {line['action']:<8} {extra}")
+                print("OK" if not report["failed"] else "FAILED: see the errors above")
+                return 0 if not report["failed"] else 1
+        except webhooks.WebhookSetupError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    company = client.company_id().lower()  # type: ignore[attr-defined]
+    subscriptions = [
+        sub
+        for sub in client.list_subscriptions()  # type: ignore[attr-defined]
+        if f"companies({company})" in str(sub.get("resource", "")).lower()
+    ]
+    print(f"Listener: {settings.bc_webhook_url or '(BC_WEBHOOK_URL not set: polling only)'}")
+    if not subscriptions:
+        print("No webhook subscriptions in BC for this company.")
+    for sub in subscriptions:
+        entity = str(sub.get("resource", "")).rstrip("/").rsplit("/", 1)[-1]
+        expires, url = sub.get("expirationDateTime"), sub.get("notificationUrl")
+        print(f"  {entity:<24} expires {expires}  -> {url}")
+    return 0
+
+
 def make_samples(out: Path) -> int:
     """Writes one PDF per sample invoice (docs\\test_scenarios.md). Same files every time."""
     from app.samples.invoices import SAMPLES, render
@@ -266,6 +346,11 @@ def main(argv: list[str] | None = None) -> int:
     sync_cmd = commands.add_parser("sync", help="copy BC data into the database")
     sync_cmd.add_argument("--full", action="store_true", help="read everything, not only changes")
     commands.add_parser("bc-check", help="test each BC API against the contract")
+    commands.add_parser("bc-quality", help="data-quality report on the synced BC data")
+    hooks_cmd = commands.add_parser("bc-webhooks", help="BC change notifications (webhooks)")
+    hooks_cmd.add_argument(
+        "action", choices=["status", "ensure", "remove"], nargs="?", default="status"
+    )
     commands.add_parser("worker", help="run background jobs until Ctrl+C")
     reset_cmd = commands.add_parser("reset-local", help="delete all local data")
     reset_cmd.add_argument("--yes", action="store_true", help="don't ask for confirmation")
@@ -289,6 +374,10 @@ def main(argv: list[str] | None = None) -> int:
         return seed_local()
     if args.command == "bc-check":
         return bc_check()
+    if args.command == "bc-quality":
+        return bc_quality()
+    if args.command == "bc-webhooks":
+        return bc_webhooks(args.action)
     if args.command == "worker":
         return worker()
     if args.command == "reset-local":

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -15,6 +15,7 @@ from app.core.users import CurrentUser
 from app.integrations.bc.base import BcClient
 from app.integrations.bc.factory import get_bc_client
 from app.services import audit
+from app.services.bc_sync import quality, webhooks
 from app.services.bc_sync import sql as q
 from app.services.bc_sync.sync import BcConnection, BcSync, load_connection
 from app.services.matching import sql as mq
@@ -55,6 +56,14 @@ class SyncRun(BaseModel):
     finished_at: datetime | None
 
 
+class WebhookStatus(BaseModel):
+    enabled: bool
+    listener: str | None  # the public address BC calls (no secret in it)
+    last_notification_at: datetime | None
+    checked_at: datetime | None
+    subscriptions: list[dict[str, Any]]
+
+
 class BcStatus(BaseModel):
     mode: str
     source: str
@@ -63,6 +72,7 @@ class BcStatus(BaseModel):
     last_success_at: datetime | None
     last_error: str | None
     recent_runs: list[SyncRun]
+    webhooks: WebhookStatus | None = None
 
 
 class StepOut(BaseModel):
@@ -105,6 +115,9 @@ class OrderLineOut(BaseModel):
     qty_claimed: Decimal = Decimal(0)  # by our invoices not yet posted to BC (A6)
     unit_cost: Decimal
     hsn_sac_code: str | None
+    location_code: str | None = None
+    dimension_1_code: str | None = None
+    dimension_2_code: str | None = None
 
 
 class ReceiptOut(BaseModel):
@@ -147,7 +160,20 @@ def status(session: SessionDep, settings: SettingsDep, connection: ConnectionDep
         last_success_at=row.last_success_at,
         last_error=row.last_error,
         recent_runs=_runs(session, connection, 12),
+        webhooks=WebhookStatus(
+            enabled=webhooks.webhooks_enabled(settings),
+            listener=settings.bc_webhook_url.strip() or None,
+            last_notification_at=row.last_webhook_at,
+            checked_at=row.webhook_checked_at,
+            subscriptions=list(row.webhook_subscriptions or []),
+        ),
     )
+
+
+@router.get("/bc/quality")
+def data_quality(session: SessionDep, connection: ConnectionDep) -> dict[str, Any]:
+    """What in the synced BC data will stop invoices from matching or being checked (B0)."""
+    return quality.report(session, connection.company_id)
 
 
 @router.get("/bc/sync-runs", response_model=list[SyncRun])
@@ -241,6 +267,9 @@ def purchase_orders(session: SessionDep, connection: ConnectionDep) -> list[Orde
                 qty_claimed=claimed.get(r.id, Decimal(0)),
                 unit_cost=r.unit_cost,
                 hsn_sac_code=r.hsn_sac_code,
+                location_code=r.location_code,
+                dimension_1_code=r.dimension_1_code,
+                dimension_2_code=r.dimension_2_code,
             )
         )
     receipts: dict[object, list[ReceiptOut]] = defaultdict(list)
