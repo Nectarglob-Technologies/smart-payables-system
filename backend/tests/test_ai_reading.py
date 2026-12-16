@@ -321,3 +321,86 @@ def test_pilot_report_and_template(tmp_path: Path) -> None:
     lines = pilot.report(comparisons, ["prebuilt-layout", "prebuilt-invoice"])
     assert any("SILENT ERRORS 1" in line for line in lines)
     assert any("a.pdf: invoice_no read 'X2'" in line for line in lines)
+
+
+# ------------------------------------------------------------------ practice pilot findings
+
+
+def _totals(rows: list[list[str]]) -> Layout:
+    doc = Layout()
+    doc.line("TAX INVOICE", 0.5, 0.5)
+    doc.pair("Invoice No.", "X/1", 0.5, 0.8)
+    doc.table(rows, 4.5, 5.0, header_rows=0)
+    return doc
+
+
+def test_rate_label_is_not_an_amount() -> None:
+    """P02: Azure paired the column header 'IGST %' with '18'."""
+    doc = _totals([["Sub Total", "14,500.00"], ["IGST 18%", "2,610.00"],
+                   ["Total Amount Payable (INR)", "17,110.00"]])  # fmt: skip
+    doc.pair("IGST %", "18", 4.0, 3.0)
+    inv = interpret(doc.result())
+    assert inv.get("igst_amount").value == "2,610.00"
+
+
+def test_cgst_and_sgst_must_be_equal() -> None:
+    """P05: a shadow on the photo turned 1,080.00 into 080.00."""
+    doc = _totals([["Taxable Value", "12,000.00"], ["CGST @ 9%", "080.00"],
+                   ["SGST @ 9%", "1,080.00"], ["Grand Total", "14,160.00"]])  # fmt: skip
+    inv = interpret(doc.result())
+    assert inv.get("cgst_amount").confidence <= 0.6
+    assert "should be equal" in (inv.get("cgst_amount").note or "")
+    assert inv.get("grand_total").confidence <= 0.6  # the sum doesn't work either
+
+
+def test_total_value_of_goods_is_the_taxable_value() -> None:
+    """P07: 'Total Value of Goods' (before tax) was taken as the grand total."""
+    doc = _totals([["Total Value of Goods", "36,000.00"], ["Add: IGST @ 5%", "1,800.00"],
+                   ["Invoice Value", "37,800.00"]])  # fmt: skip
+    inv = interpret(doc.result())
+    assert inv.get("taxable_amount").value == "36,000.00"
+    assert inv.get("grand_total").value == "37,800.00"
+    assert inv.get("grand_total").confidence > 0.9  # adds up: stays green
+
+
+def test_plain_total_gives_way_to_g_total() -> None:
+    """P08: 'Total' (before tax) came before 'G. Total'."""
+    doc = Layout()
+    doc.line("Bill No. DT-118", 0.5, 0.5)
+    for k, (label, amount) in enumerate(
+        [
+            ("Total", "23,000.00"),
+            ("CGST 9%", "2,070.00"),
+            ("SGST 9%", "2,070.00"),
+            ("G. Total", "27,140.00"),
+        ]
+    ):
+        doc.line(f"{label} {amount}", 4.0, 5.0 + k * 0.3)
+    inv = interpret(doc.result())
+    assert inv.get("grand_total").value == "27,140.00"
+
+
+def test_wrong_total_without_a_known_label_turns_amber() -> None:
+    doc = _totals([["Taxable Value", "23,000.00"], ["CGST 9%", "2,070.00"],
+                   ["SGST 9%", "2,070.00"], ["Total", "23,000.00"]])  # fmt: skip
+    inv = interpret(doc.result())
+    assert inv.get("grand_total").confidence <= 0.6
+    assert "27140.00" in (inv.get("grand_total").note or "")
+
+
+def test_credit_note_number_not_the_original_invoice() -> None:
+    """P10: 'Original Invoice No.' was taken as the credit note's own number."""
+    doc = Layout()
+    doc.line("CREDIT NOTE", 0.5, 0.5)
+    doc.pair("Credit Note No.", "PF/CN/26-27/021", 4.0, 0.8)
+    doc.pair("Original Invoice No.", "PF/2026-27/0418", 4.0, 1.2)
+    inv = interpret(doc.result())
+    assert inv.document_kind == "credit_note"
+    assert inv.get("invoice_no").value == "PF/CN/26-27/021"
+
+
+def test_original_invoice_no_alone_is_not_taken() -> None:
+    doc = Layout()
+    doc.line("CREDIT NOTE", 0.5, 0.5)
+    doc.pair("Original Invoice No.", "PF/2026-27/0418", 4.0, 1.2)
+    assert interpret(doc.result()).get("invoice_no").value is None

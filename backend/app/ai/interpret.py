@@ -75,8 +75,10 @@ HEADER_LABELS: tuple[tuple[str, str, str | None], ...] = (
      r"\b(invoice|inv|bill|document|doc)\.?\s*(date|dt)\b|^dated?$|^dt$",
      r"way|ack|challan|po\b|order"),
     ("invoice_no",
-     r"\b(invoice|inv|bill|document|doc)\.?\s*(no|number|#|num)\b",
-     r"way|ewb|ack|challan|vehicle|\blr\b|transport|irn"),
+     r"\b(invoice|inv|bill|document|doc)\.?\s*(no|number|#|num)\b"
+     r"|\b(credit|debit)\s*note\s*(no|number|#|num)\b",
+     # B1 pilot: "Original Invoice No." on a credit note is the OTHER document's number
+     r"way|ewb|ack|challan|vehicle|\blr\b|transport|irn|original|\borig\b|against"),
     ("po_reference",
      r"\b(po|p\.\s*o|purchase\s*order|buyer'?s?\s*order|order)\.?\s*(no|number|ref|reference|#)?\b",
      r"date"),
@@ -90,16 +92,28 @@ HEADER_LABELS: tuple[tuple[str, str, str | None], ...] = (
 
 AMOUNT_LABELS: tuple[tuple[str, str], ...] = (
     ("round_off", r"round(ing|ed)?\s*off|\brounding\b"),
-    ("taxable_amount", r"taxable\s*(value|amount|amt)|sub\s*-?\s*total|total\s*before\s*tax"),
+    ("taxable_amount",
+     r"taxable\s*(value|amount|amt)|sub\s*-?\s*total|total\s*before\s*tax"
+     # B1 pilot: "Total Value of Goods 36,000" is before tax, not the grand total
+     r"|(total\s*)?value\s*of\s*goods|goods\s*value|assessable\s*value"),
     ("cess_amount", r"\bcess\b"),
     ("cgst_amount", r"\bcgst\b"),
     ("sgst_amount", r"\b(sgst|utgst)\b"),
     ("igst_amount", r"\bigst\b"),
     ("grand_total",
-     r"grand\s*total|invoice\s*(total|value)|total\s*invoice\s*value|net\s*(payable|amount)"
-     r"|amount\s*payable|total\s*amount|^total\b(?!.*\b(qty|quantity|tax)\b)"),
+     r"grand\s*total|\bg\.?\s*total|\bgr\.?\s*total|invoice\s*(total|value)"
+     r"|total\s*invoice\s*value|net\s*(payable|amount)|amount\s*payable|total\s*amount"
+     r"|^total\b(?!.*\b(qty|quantity|tax)\b)"),
 )  # fmt: skip
 
+# A plain "Total" is only a guess for the grand total (often the total before tax): a clearer
+# label anywhere on the page ("G. Total", "Invoice Value", "Net Payable") replaces it.
+WEAK_TOTAL = re.compile(r"^total\b")
+STRONG_TOTAL = re.compile(
+    r"grand|\bg\.?\s*total|\bgr\.?\s*total|invoice\s*(total|value)|net\s*(payable|amount)"
+    r"|amount\s*payable|total\s*amount|total\s*invoice"
+)
+TOTALS_TOLERANCE = 1  # rupees: round-off differences
 BUYER_WORDS = (
     r"bill(ed)?\s*to|buyer|customer|recipient|ship(ped)?\s*to|consignee|sold\s*to|party|receiver"
 )
@@ -126,6 +140,8 @@ COLUMNS: tuple[tuple[str | None, str], ...] = (
 )  # fmt: skip
 
 NUMERIC_LINE_FIELDS = ("qty", "unit_price", "taxable_amount", "line_total")
+AMOUNT_FIELDS = ("taxable_amount", "cgst_amount", "sgst_amount", "igst_amount", "cess_amount",
+                 "round_off", "grand_total")  # fmt: skip
 
 
 def _label(text: str) -> str:
@@ -139,6 +155,17 @@ def header_field_for(label: str) -> str | None:
         if re.search(pattern, text) and not (never and re.search(never, text)):
             return name
     return None
+
+
+def is_rate_label(label: str) -> bool:
+    """'IGST %', 'CGST Rate': a column or label holding the tax rate, not the amount."""
+    text = _label(label)
+    return bool(re.search(r"%|\brate\b", text)) and not RATE_IN_LABEL.search(text)
+
+
+def is_weak_total(label: str) -> bool:
+    text = _label(label)
+    return bool(WEAK_TOTAL.search(text)) and not STRONG_TOTAL.search(text)
 
 
 def amount_field_for(label: str) -> str | None:
@@ -276,11 +303,22 @@ class _Interpreter:
         self.item_columns: tuple[dict[int, str], int, int] | None = None  # columns, count, page
         self.qr_token: str | None = None
         self.notes: list[str] = []
+        self.weak: set[str] = set()
 
-    def offer(self, name: str, fld: Field) -> None:
-        """Keeps the first value found for a field (sources are tried most trusted first)."""
-        if fld.value and name not in self.fields:
+    def offer(self, name: str, fld: Field, *, weak: bool = False) -> None:
+        """Keeps the first value found for a field (sources are tried most trusted first).
+
+        A weak value (a plain "Total" for the grand total) is replaced by a later clear one.
+        """
+        if not fld.value:
+            return
+        if name not in self.fields:
             self.fields[name] = fld
+            if weak:
+                self.weak.add(name)
+        elif name in self.weak and not weak:
+            self.fields[name] = fld
+            self.weak.discard(name)
 
     def run(self) -> ExtractedInvoice:
         self.key_value_pairs()
@@ -291,7 +329,8 @@ class _Interpreter:
         kind = self.document_kind()
         self.cross_check()  # Microsoft's invoice fields, if the model returned them
         self.qr_code()  # it checks (and may correct) what the page says
-        self.line_taxes()  # last: needs the header taxes and the lines
+        self.line_taxes()  # needs the header taxes and the lines
+        self.consistency()  # last: do the numbers add up?
         kind = self.kind_from_qr or kind
         return ExtractedInvoice(
             kind, self.fields, self.lines, provider=PROVIDER,
@@ -322,11 +361,14 @@ class _Interpreter:
                 continue
             if name in ("taxable_amount", "cgst_amount", "sgst_amount", "igst_amount",
                         "cess_amount", "round_off", "grand_total"):  # fmt: skip
+                if is_rate_label(label) and not AMOUNT_AT_END.search(text):
+                    continue  # B1 pilot: "IGST %" -> "18" is the rate, not the amount
                 match = AMOUNT_AT_END.search(text) or NUMBER.search(text)
                 text = match.group(0).strip() if match else None
             if name and text:
                 self.note_rate(name, label)
-                self.offer(name, self.doc.field(text, value, cap=pair_conf))
+                weak = name == "grand_total" and is_weak_total(label)
+                self.offer(name, self.doc.field(text, value, cap=pair_conf), weak=weak)
 
     def tables(self) -> None:
         """Item tables give the lines; other tables may hold totals.
@@ -400,7 +442,8 @@ class _Interpreter:
         if name and amounts:
             cell = amounts[-1]
             self.note_rate(name, label)
-            self.offer(name, self.doc.field(_text(cell.get("content")), cell))
+            weak = name == "grand_total" and is_weak_total(label)
+            self.offer(name, self.doc.field(_text(cell.get("content")), cell), weak=weak)
 
     def single_lines(self) -> None:
         """'Grand Total 2,20,282.40' on one printed line (when not in a table or pair)."""
@@ -414,7 +457,9 @@ class _Interpreter:
                 if name:
                     self.note_rate(name, text[: match.start()])
                     line_with_page = {**line, "pageNumber": page.get("pageNumber", 1)}
-                    self.offer(name, self.doc.field(match.group(1).strip(), line_with_page))
+                    weak = name == "grand_total" and is_weak_total(text[: match.start()])
+                    self.offer(name, self.doc.field(match.group(1).strip(), line_with_page),
+                               weak=weak)  # fmt: skip
 
     def note_rate(self, name: str, label: str) -> None:
         """Remembers the rate in a tax label: 'CGST @ 9%' -> cgst_amount 9."""
@@ -481,6 +526,51 @@ class _Interpreter:
         if half is None or other is None:
             return None
         return format((half + other).normalize(), "f")
+
+    # --- do the numbers add up? (B1 pilot: catches misreads whatever the label)
+
+    def consistency(self) -> None:
+        """Amber, with a note, when the amounts read can't all be right.
+
+        - CGST and SGST must be equal (same rate on both)
+        - the lines must add up to the taxable value
+        - taxable + taxes + cess + round-off must equal the grand total (within Rs 1)
+        Values confirmed by the e-invoice QR are left as they are.
+        """
+        money = {k: n.parse_money(f.value) for k, f in self.fields.items()
+                 if k in AMOUNT_FIELDS and f.value}  # fmt: skip
+        cgst, sgst = money.get("cgst_amount"), money.get("sgst_amount")
+        if cgst is not None and sgst is not None and cgst != sgst:
+            self._doubt(("cgst_amount", "sgst_amount"),
+                        f"CGST ({cgst}) and SGST ({sgst}) should be equal")  # fmt: skip
+        taxable = money.get("taxable_amount")
+        line_amounts = [n.parse_money(line.get("taxable_amount").value) for line in self.lines]
+        if taxable is not None and self.lines and all(a is not None for a in line_amounts):
+            lines_total = sum(a for a in line_amounts if a is not None)
+            if abs(lines_total - taxable) > TOTALS_TOLERANCE:
+                self._doubt(("taxable_amount",),
+                            f"The lines add up to {lines_total}, not {taxable}")  # fmt: skip
+        total = money.get("grand_total")
+        if taxable is None or total is None:
+            return
+        parts = [money.get(k) for k in ("cgst_amount", "sgst_amount", "igst_amount",
+                                         "cess_amount", "round_off")]  # fmt: skip
+        expected = taxable + sum(p for p in parts if p is not None)
+        if abs(expected - total) > TOTALS_TOLERANCE:
+            names = [k for k in ("grand_total", "taxable_amount", *TAX_FIELDS, "cess_amount",
+                                 "round_off") if k in money]  # fmt: skip
+            self._doubt(tuple(names),
+                        f"Taxable + taxes = {expected}, but the total reads {total}")  # fmt: skip
+
+    def _doubt(self, names: tuple[str, ...], note: str) -> None:
+        for name in names:
+            fld = self.fields.get(name)
+            if fld is None or fld.source == "qr":
+                continue
+            joined = f"{fld.note}; {note}" if fld.note else note
+            self.fields[name] = Field(fld.value, min(fld.confidence, DISAGREES_CONFIDENCE),
+                                      page=fld.page, box=fld.box, source=fld.source,
+                                      note=joined)  # fmt: skip
 
     # --- patterns
 
