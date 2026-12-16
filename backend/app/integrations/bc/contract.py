@@ -20,6 +20,8 @@ CONTRACT_FIELDS: dict[BcEntity, tuple[str, ...]] = {
         "email", "phoneNumber", "blocked",
         # B0: MSME fields (connector 1.1 adds them to the vendor card) and payment terms
         "msmeCategory", "udyamNo", "msmeActivity", "msmeWrittenAgreement", "paymentTermsDays",
+        # B1: the vendor must issue e-invoices (connector 1.1): no IRN = exception
+        "eInvoiceApplicable",
     ),
     BcEntity.VENDOR_BANK_ACCOUNTS: ("vendorNumber", "code", "name", "bankAccountNo", "ifscCode"),
     BcEntity.ITEMS: (

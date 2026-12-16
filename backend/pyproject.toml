@@ -12,6 +12,9 @@ dependencies = [
     "alembic>=1.13",
     "httpx>=0.27",
     "python-multipart>=0.0.9",  # file uploads (FastAPI UploadFile)
+    "azure-ai-documentintelligence>=1.0.0",  # OCR (AI_PROVIDER=azure, A4d)
+    "cryptography>=42",  # e-invoice QR signature check (B1)
+    "pypdf>=4",  # page count before calling Azure (B1: AZURE_DI_MAX_PAGES)
 ]
 
 # Optional: GoRules ZEN rules engine (scripts\setup.ps1 runs "uv sync --extra zen").

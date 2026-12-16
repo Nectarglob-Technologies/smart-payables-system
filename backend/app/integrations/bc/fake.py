@@ -548,6 +548,7 @@ class FakeBcClient:
                     "msmeActivity": activity,
                     "msmeWrittenAgreement": agreement,
                     "paymentTermsDays": days,
+                    "eInvoiceApplicable": False,  # none of the fake vendors (samples have no IRN)
                     "number": number,
                     "displayName": name,
                     "panNo": pan,

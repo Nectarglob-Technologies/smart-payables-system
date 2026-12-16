@@ -7,7 +7,7 @@ SELECT * FROM pay.invoice WHERE id = :invoice_id AND company_id = :company_id
 GET_LINES = "SELECT * FROM pay.invoice_line WHERE invoice_id = :invoice_id ORDER BY line_no"
 
 GET_VENDOR = """
-SELECT v.id, v.erp_no, v.name, v.pan, v.is_blocked,
+SELECT v.id, v.erp_no, v.name, v.pan, v.is_blocked, v.e_invoice_applicable,
        COALESCE(array_agg(CAST(g.gstin AS text)) FILTER (WHERE g.gstin IS NOT NULL),
                 CAST('{}' AS text[])) AS gstins
 FROM pay.vendor v LEFT JOIN pay.vendor_gstin g ON g.vendor_id = v.id

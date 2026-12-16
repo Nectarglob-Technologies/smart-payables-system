@@ -120,6 +120,13 @@ UPDATE_LINE = {
     for col, _ in LINE_FIELDS.values()
 }
 SET_VENDOR = "UPDATE pay.invoice SET vendor_id = :vendor_id WHERE id = :invoice_id"
+# B1: a person chose the vendor (vendor_match shows how the vendor was recognised)
+SET_VENDOR_BY_HAND = """
+UPDATE pay.invoice
+SET vendor_id = :vendor_id,
+    vendor_match = CASE WHEN CAST(:vendor_id AS uuid) IS NULL THEN NULL ELSE 'manual' END
+WHERE id = :invoice_id
+"""
 SET_DERIVED = """
 UPDATE pay.invoice SET buyer_gst_registration_id = :buyer_id, supply_type = :supply_type
 WHERE id = :invoice_id
@@ -247,6 +254,21 @@ def checks(
                 "please check the amber/red fields",
             )
         )
+    doubted = sorted(
+        {
+            f.field_name
+            for f in unsure
+            if getattr(f, "note", None) and getattr(f, "source", None) in ("page", "qr", None)
+        }
+    )
+    if doubted:  # B1: the QR or Microsoft's model read something else
+        out.append(
+            Check(
+                "warning",
+                None,
+                "A second reading disagrees on: " + ", ".join(doubted) + " (hover for details)",
+            )
+        )
     return out
 
 
@@ -293,8 +315,12 @@ def detail(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> 
                     "corrected_at": f.corrected_at,
                     "page": f.page_no,
                     "box": f.bounding_box,
+                    "source": getattr(f, "source", None),
+                    "note": getattr(f, "note", None),
                 }
         return None
+
+    reading = session.execute(text(q.EXTRACTION_NOTES), {"invoice_id": invoice_id}).first()
 
     header = {name: _shown(getattr(inv, col)) for name, (col, _) in HEADER_FIELDS.items()}
     header["bank_account_no"] = f"XXXX{inv.bank_account_last4}" if inv.bank_account_last4 else None
@@ -312,6 +338,12 @@ def detail(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> 
         if inv.extraction_confidence is not None
         else None,
         "duplicate_of": duplicate_of,
+        "vendor_match": getattr(inv, "vendor_match", None),
+        "irn_status": getattr(inv, "irn_status", None),
+        "reading": {
+            "model": reading.model_id if reading else None,
+            "notes": list(reading.notes or []) if reading else [],
+        },
         "can_edit": inv.status in EDITABLE,
         "header": header,
         "fields": {name: info(name) for name in [*HEADER_FIELDS, "bank_account_no"]},
@@ -391,7 +423,9 @@ def correct_field(
                 raise ReviewError(422, f"Vendor {value} not found")
             vendor_id = row.id
         _check_not_duplicate(session, user.company, inv, vendor_id=vendor_id)
-        session.execute(text(SET_VENDOR), {"vendor_id": vendor_id, "invoice_id": invoice_id})
+        session.execute(
+            text(SET_VENDOR_BY_HAND), {"vendor_id": vendor_id, "invoice_id": invoice_id}
+        )
         before, after = inv.vendor_no, n.clean(value)
         stored = n.clean(value)
     elif field == "bank_account_no":

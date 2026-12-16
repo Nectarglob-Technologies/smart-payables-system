@@ -57,6 +57,7 @@ class VendorFacts:
     pan: str | None
     gstins: frozenset[str]
     is_blocked: bool = False
+    e_invoice_applicable: bool = False  # B1: set on the vendor card in BC
 
 
 RateRange = tuple[date, date | None, Decimal]  # from, to (None = still in force), GST %
@@ -320,12 +321,38 @@ def _totals_check(f: GstFacts) -> Result:
 
 
 def _irn_check(f: GstFacts) -> Result:
-    info = f.gstin_info
-    if info is None or not info.e_invoice_enabled:
-        return passed("irn", "E-invoice (IRN) not required for this vendor")
+    """E-invoice: QR signature (read at extraction, B1) and the IRN where one is required.
+
+    Required when BC marks the vendor "e-invoice applicable" (an exception if missing) or
+    the GST portal says the vendor is e-invoice enabled (a warning: the portal's list is
+    based on turnover and can lag).
+    """
+    qr = getattr(f.invoice, "irn_status", None)
+    if qr == "invalid":
+        return failed(
+            "irn",
+            "The e-invoice QR's signature doesn't match the IRP's key: the QR or the invoice "
+            "may have been altered",
+            "gst",
+            "high",
+        )
+    in_bc = bool(f.vendor and f.vendor.e_invoice_applicable)
+    on_portal = bool(f.gstin_info and f.gstin_info.e_invoice_enabled)
     if f.invoice.irn:
+        if qr == "verified":
+            return passed("irn", "E-invoice: IRN present, QR signature verified")
         return passed("irn", "E-invoice IRN present")
-    return warned("irn", "Vendor must issue e-invoices, but there is no IRN on the invoice")
+    if in_bc:
+        return failed(
+            "irn",
+            "Vendor is marked 'e-invoice applicable' in BC, but the invoice has no IRN "
+            "(no e-invoice QR found)",
+            "gst",
+            "medium",
+        )
+    if on_portal:
+        return warned("irn", "Vendor must issue e-invoices, but there is no IRN on the invoice")
+    return passed("irn", "E-invoice (IRN) not required for this vendor")
 
 
 # ------------------------------------------------------------------ duplicates

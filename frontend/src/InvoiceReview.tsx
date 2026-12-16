@@ -26,6 +26,8 @@ interface FieldInfo {
   corrected: boolean;
   corrected_by: string | null;
   corrected_at: string | null;
+  source?: "page" | "qr" | "microsoft" | "calculated" | null; // B1: where the value came from
+  note?: string | null;
 }
 
 interface Line {
@@ -69,6 +71,9 @@ interface Detail {
   supply_type: string | null;
   extraction_confidence: number | null;
   duplicate_of: { invoice_id: string; invoice_no: string } | null;
+  vendor_match?: "gstin" | "pan" | "name" | "manual" | null;
+  irn_status?: string | null;
+  reading?: { model: string | null; notes: string[] };
   can_edit: boolean;
   header: Record<string, string | null>;
   fields: Record<string, FieldInfo | null>;
@@ -385,12 +390,32 @@ function colorOf(info: FieldInfo | null | undefined, value: string | null): stri
   return "#d13438";
 }
 
+const SOURCES: Record<string, string> = {
+  qr: "from the e-invoice QR",
+  microsoft: "from Microsoft's invoice model",
+  calculated: "worked out",
+  page: "read from the page",
+};
+
 function hint(info: FieldInfo | null | undefined): string {
   if (!info) return "Not found on the document";
   if (info.corrected) return `Checked by ${info.corrected_by ?? "someone"}${info.raw ? ` (AI read "${info.raw}")` : ""}`;
   const pct = info.confidence !== null ? `${Math.round(info.confidence * 100)}%` : "";
-  return info.raw ? `Read as "${info.raw}" ${pct}` : `Not found ${pct}`;
+  const from = info.source ? ` · ${SOURCES[info.source] ?? info.source}` : "";
+  const note = info.note ? ` · ${info.note}` : "";
+  return info.raw ? `Read as "${info.raw}" ${pct}${from}${note}` : `Not found ${pct}${note}`;
 }
+
+const VENDOR_MATCH: Record<string, string> = {
+  gstin: "vendor found by GSTIN",
+  pan: "vendor found by PAN",
+  name: "vendor found by name: please confirm",
+  manual: "vendor chosen by a person",
+};
+const QR_STATUS: Record<string, string> = {
+  verified: "e-invoice QR signature verified",
+  invalid: "e-invoice QR signature INVALID",
+};
 
 const HEADER: [string, string][] = [
   ["invoice_no", "Invoice number"],
@@ -542,7 +567,12 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           {detail.filename} · AI confidence{" "}
           {detail.extraction_confidence !== null ? `${Math.round(detail.extraction_confidence * 100)}%` : "—"}
           {detail.supply_type ? ` · ${detail.supply_type.replace("_", "-")}` : ""}
+          {detail.vendor_match ? ` · ${VENDOR_MATCH[detail.vendor_match] ?? detail.vendor_match}` : ""}
+          {detail.reading?.model ? ` · ${detail.reading.model}` : ""}
         </Caption1>
+        {detail.irn_status && QR_STATUS[detail.irn_status] && (
+          <Badge color={detail.irn_status === "verified" ? "success" : "danger"}>{QR_STATUS[detail.irn_status]}</Badge>
+        )}
         <div style={{ flex: 1 }} />
         {editable && (
           <Button
@@ -573,6 +603,11 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
       {error && (
         <MessageBar intent="error">
           <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      {detail.reading && detail.reading.notes.length > 0 && (
+        <MessageBar intent="info">
+          <MessageBarBody>{detail.reading.notes.join(" · ")}</MessageBarBody>
         </MessageBar>
       )}
       {detail.duplicate_of && (

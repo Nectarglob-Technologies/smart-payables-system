@@ -44,8 +44,20 @@ RETURNING id
 FINISH_EXTRACTION = """
 UPDATE pay.extraction_run
 SET status = :status, model_id = :model_id, pages_processed = :pages, error = :error,
-    finished_at = now()
+    raw_result_blob_path = :raw_path, notes = CAST(:notes AS jsonb), finished_at = now()
 WHERE id = :run_id
+"""
+
+# Azure pages read today (B1: AZURE_DI_DAILY_PAGE_CAP). A running call counts as one page.
+AZURE_PAGES_TODAY = """
+SELECT COALESCE(SUM(COALESCE(r.pages_processed, 1)), 0) AS pages
+FROM pay.extraction_run r JOIN pay.document d ON d.id = r.document_id
+WHERE d.company_id = :company_id AND r.provider = 'azure_document_intelligence'
+  AND r.status IN ('running', 'succeeded') AND r.started_at >= date_trunc('day', now())
+"""
+
+SET_READ_RESULT = """
+UPDATE pay.invoice SET irn_status = :irn_status, vendor_match = :vendor_match WHERE id = :invoice_id
 """
 
 FAIL_RUNNING_EXTRACTIONS = """
@@ -71,6 +83,17 @@ FROM pay.vendor
 WHERE company_id = :company_id AND similarity(lower(name), lower(:name)) >= 0.45
 ORDER BY score DESC
 LIMIT 1
+"""
+
+# B1: the PAN (printed, or inside the GSTIN) when the GSTIN isn't on file, e.g. a new state
+# registration. Several vendor codes can share a PAN: the most similar name comes first.
+FIND_VENDORS_BY_PAN = """
+SELECT id, name,
+       CASE WHEN CAST(:name AS text) IS NULL THEN 0
+            ELSE similarity(lower(name), lower(CAST(:name AS text))) END AS score
+FROM pay.vendor
+WHERE company_id = :company_id AND pan = :pan
+ORDER BY score DESC, erp_no
 """
 
 FIND_VENDOR_BY_NO = "SELECT id FROM pay.vendor WHERE company_id = :company_id AND erp_no = :erp_no"
@@ -136,10 +159,10 @@ RETURNING id
 INSERT_FIELD = """
 INSERT INTO pay.extracted_field
     (invoice_id, invoice_line_id, extraction_run_id, field_name, raw_value, normalized_value,
-     confidence, page_no, bounding_box)
+     confidence, page_no, bounding_box, source, note)
 VALUES
     (:invoice_id, :invoice_line_id, :extraction_run_id, :field_name, :raw_value,
-     :normalized_value, :confidence, :page_no, CAST(:bounding_box AS jsonb))
+     :normalized_value, :confidence, :page_no, CAST(:bounding_box AS jsonb), :source, :note)
 """
 
 SAVE_EXACT_DUPLICATE = """
@@ -187,6 +210,15 @@ LEFT JOIN pay.company_gst_registration g ON g.id = i.buyer_gst_registration_id
 WHERE i.id = :invoice_id AND i.company_id = :company_id
 """
 
+# B1: notes about the latest reading ("only pages 1-10 read", "Microsoft found 3 lines")
+EXTRACTION_NOTES = """
+SELECT r.notes, r.model_id
+FROM pay.extraction_run r JOIN pay.invoice i ON i.document_id = r.document_id
+WHERE i.id = :invoice_id AND r.status = 'succeeded'
+ORDER BY r.started_at DESC
+LIMIT 1
+"""
+
 GET_LINES = """
 SELECT l.*, it.erp_no AS item_no
 FROM pay.invoice_line l LEFT JOIN pay.item it ON it.id = l.item_id
@@ -196,7 +228,8 @@ ORDER BY l.line_no
 
 GET_FIELDS = """
 SELECT f.field_name, l.line_no, f.raw_value, f.normalized_value, f.confidence, f.page_no,
-       f.bounding_box, f.corrected_value, f.corrected_at, u.display_name AS corrected_by_name
+       f.bounding_box, f.corrected_value, f.corrected_at, u.display_name AS corrected_by_name,
+       f.source, f.note
 FROM pay.extracted_field f
 LEFT JOIN pay.invoice_line l ON l.id = f.invoice_line_id
 LEFT JOIN pay.app_user u ON u.id = f.corrected_by

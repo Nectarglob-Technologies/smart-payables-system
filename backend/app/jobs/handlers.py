@@ -4,6 +4,7 @@ A handler gets a JobContext and returns a small JSON-able result (shown on the J
 Raising an exception fails the attempt; the queue retries it.
 """
 
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,19 +12,21 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.ai import einvoice_qr
 from app.ai.factory import get_extractor
 from app.core.config import Settings
 from app.core.users import CompanyContext
 from app.integrations.bc.factory import get_bc_client, get_bc_writer
 from app.integrations.gsp.factory import get_gst_portal, get_gstr2b_source
 from app.integrations.storage.factory import get_storage
+from app.jobs import queue
 from app.jobs.queue import ClaimedJob
 from app.services import audit, escalation
 from app.services.approvals import posting
 from app.services.approvals import service as approvals
 from app.services.bc_sync import webhooks
 from app.services.bc_sync.sync import BcSync, load_connection
-from app.services.invoices.extraction import extract_document
+from app.services.invoices.extraction import DEFER_SECONDS, extract_document
 from app.services.itc import service as itc
 from app.services.matching.service import match_invoice, requeue_waiting
 from app.services.msme import service as msme
@@ -108,15 +111,33 @@ def bc_sync(ctx: JobContext) -> dict[str, Any]:
 
 @handler("invoice.extract")
 def invoice_extract(ctx: JobContext) -> dict[str, Any]:
-    """Reads an uploaded document with the AI (AI_PROVIDER) and saves the invoice to review."""
-    return extract_document(
+    """Reads an uploaded document with the AI (AI_PROVIDER) and saves the invoice to review.
+
+    Over the Azure daily page limit (B1) the document waits: the same job is queued again
+    for an hour later, until the next day's allowance starts.
+    """
+    document_id = uuid.UUID(str(ctx.job.payload["document_id"]))
+    result = extract_document(
         ctx.session,
         storage=get_storage(ctx.settings),
         extractor=get_extractor(ctx.settings),
         company=ctx.company,
-        document_id=uuid.UUID(str(ctx.job.payload["document_id"])),
+        document_id=document_id,
         bank_key=ctx.settings.bank_hash_key_bytes(),
+        qr_keys=einvoice_qr.load_keys(ctx.settings.einvoice_qr_keys),
+        daily_page_cap=ctx.settings.azure_di_daily_page_cap,
     )
+    if "deferred" in result:
+        hour = int(time.time() // DEFER_SECONDS)  # a new key each hour: never deduped away
+        queue.enqueue(
+            ctx.session,
+            "invoice.extract",
+            dict(ctx.job.payload),
+            company_id=ctx.company.company_id,
+            dedupe_key=f"invoice.extract.deferred:{document_id}:{hour}",
+            delay_seconds=DEFER_SECONDS,
+        )
+    return result
 
 
 @handler("invoice.validate")

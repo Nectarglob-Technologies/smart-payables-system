@@ -96,6 +96,14 @@ See `docs\bc_realtime.md`: your BC sandbox feeds a separate database (`scripts\s
 fake|bc`), changes arrive within a minute through webhooks (listener on port 8001 behind a
 Cloudflare tunnel), and `scripts\bc_quality.ps1` lists what in the BC data needs fixing.
 
+## Reading real invoices (B1)
+
+With `AI_PROVIDER=azure` the app reads any invoice with Azure Document Intelligence (Layout,
+or the invoice model as a second opinion), checks the e-invoice QR signature, finds the vendor
+by GSTIN, PAN or name, and caps Azure pages per day. `scripts\ai_pilot.ps1` measures reading
+accuracy on your own invoices; `scripts\ai_replay.ps1` re-reads saved answers for free.
+See [docs/ai_extraction.md](docs/ai_extraction.md).
+
 ## ITC, MSME, escalation
 
 See `docs\itc_msme.md`. The GSTR-2B is fetched and reconciled with our invoices (ITC tab);

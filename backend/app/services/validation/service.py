@@ -96,11 +96,15 @@ def validate_invoice(
     opened, cleared = _sync_exceptions(session, company, invoice_id, results)
     still_open = session.execute(text(eq.OPEN_FOR_INVOICE), {"invoice_id": invoice_id}).all()
     status = "exception" if still_open else "validating"
-    irn_status = (
-        "not_required"
-        if not (gstin_info and gstin_info.e_invoice_enabled)
-        else ("unverified" if invoice.irn else "missing")
+    required = bool(gstin_info and gstin_info.e_invoice_enabled) or bool(
+        vendor and vendor.e_invoice_applicable
     )
+    if invoice.irn_status in ("verified", "invalid"):  # the QR signature, checked when read
+        irn_status = invoice.irn_status
+    elif not required:
+        irn_status = "not_required"
+    else:
+        irn_status = "unverified" if invoice.irn else "missing"
     session.execute(
         text(q.SET_STATUS_AND_IRN),
         {"status": status, "irn_status": irn_status, "invoice_id": invoice_id},
@@ -168,7 +172,13 @@ def _vendor(session: Session, vendor_id: uuid.UUID | None) -> checks.VendorFacts
         return None
     row = session.execute(text(q.GET_VENDOR), {"vendor_id": vendor_id}).one()
     return checks.VendorFacts(
-        row.id, row.erp_no, row.name, row.pan, frozenset(row.gstins or []), row.is_blocked
+        row.id,
+        row.erp_no,
+        row.name,
+        row.pan,
+        frozenset(row.gstins or []),
+        row.is_blocked,
+        bool(getattr(row, "e_invoice_applicable", False)),
     )
 
 

@@ -33,7 +33,18 @@ class Settings(BaseSettings):
     storage_backend: Literal["local"] = "local"
     storage_local_root: Path = Path("storage")
 
-    ai_provider: Literal["fake"] = "fake"
+    # OCR / AI: "fake" = reads the sample invoices, "azure" = Azure AI Document Intelligence
+    ai_provider: Literal["fake", "azure"] = "fake"
+    azure_di_endpoint: str = ""  # https://<resource>.cognitiveservices.azure.com/
+    azure_di_key: SecretStr = SecretStr("")
+    azure_di_model: str = "prebuilt-layout"
+    # Cost limits (B1): pages read per file, and Azure pages per day (0 = no daily limit).
+    # Over the daily limit, documents wait in the queue for the next day.
+    azure_di_max_pages: int = 10
+    azure_di_daily_page_cap: int = 200
+    # E-invoice QR signatures (B1): a file or folder with the IRPs' public keys (.pem, .cer,
+    # .crt, or a .txt holding the base64 key). Empty = the QR is read but not verified.
+    einvoice_qr_keys: str = ""
 
     # GST portal (GSTIN status) and bank account verification: fakes until real providers
     gsp_provider: Literal["fake"] = "fake"

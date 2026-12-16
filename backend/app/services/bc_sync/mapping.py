@@ -193,6 +193,7 @@ def msme_fields(record: BcRecord) -> dict[str, Any]:
         else None,
         "msme_written_agreement": bool(record.get("msmeWrittenAgreement")),
         "payment_terms_days": int(days) if days not in (None, "") else None,
+        "e_invoice_applicable": bool(record.get("eInvoiceApplicable")),
     }
 
 

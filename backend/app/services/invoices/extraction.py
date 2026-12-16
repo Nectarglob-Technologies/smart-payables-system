@@ -1,7 +1,13 @@
 """Reads an uploaded document and saves it as an invoice to review (job "invoice.extract").
 
 document -> extractor (fake / Azure) -> clean values -> find vendor, our GSTIN, items
--> invoice + lines + one extracted_field per value (raw text, clean value, confidence, position)
+-> invoice + lines + one extracted_field per value (raw text, clean value, confidence, position,
+   where it came from)
+
+B1: Azure's full answer is saved next to the document (extraction_run.raw_result_blob_path),
+so it can be read again without a new call; the e-invoice QR's signature is checked; the
+vendor is found by GSTIN, then PAN, then name (never by bank account); Azure pages per day
+are capped (AZURE_DI_DAILY_PAGE_CAP: over it, the document waits for the next day).
 
 Bank account numbers printed on invoices are never stored: only a fingerprint (same method
 as for BC vendor bank accounts, so A5 can compare them) and the last 4 digits.
@@ -9,13 +15,14 @@ as for BC vendor bank accounts, so A5 can compare them) and the last 4 digits.
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.ai import einvoice_qr
 from app.ai.base import ExtractedInvoice, Field, InvoiceExtractor
 from app.core.users import CompanyContext
 from app.integrations.storage.base import DocumentStorage
@@ -25,6 +32,11 @@ from app.services.invoices import normalize as n
 from app.services.invoices import sql as q
 
 ZERO = Decimal("0.00")
+AZURE = "azure_document_intelligence"
+QR_UNCHECKED_CONFIDENCE = 0.9  # read from the QR, but no IRP key to check its signature
+QR_INVALID_CONFIDENCE = 0.4  # the QR's signature doesn't match: don't trust what it says
+DEFER_SECONDS = 3600  # daily page cap reached: look again in an hour (the count is per day)
+VendorMatch = tuple[uuid.UUID | None, str | None]  # vendor id, how it was found
 
 
 @dataclass(frozen=True)
@@ -43,6 +55,8 @@ def extract_document(
     company: CompanyContext,
     document_id: uuid.UUID,
     bank_key: bytes,
+    qr_keys: list[Any] | None = None,
+    daily_page_cap: int = 0,
 ) -> dict[str, Any]:
     """Runs one extraction. On failure the document shows "failed" (and the job retries)."""
     document = session.execute(
@@ -53,6 +67,12 @@ def extract_document(
     existing = session.execute(text(q.INVOICE_FOR_DOCUMENT), {"document_id": document_id}).first()
     if existing is not None:
         return {"skipped": "already extracted", "invoice_id": str(existing.id)}
+    if _provider(extractor) == AZURE and daily_page_cap > 0:
+        used = session.execute(
+            text(q.AZURE_PAGES_TODAY), {"company_id": company.company_id}
+        ).scalar_one()
+        if int(used) >= daily_page_cap:
+            return {"deferred": f"Azure daily page limit reached ({used}/{daily_page_cap})"}
 
     _set_document(session, document_id, "extracting")
     run_id = session.execute(
@@ -63,7 +83,15 @@ def extract_document(
     try:
         content = storage.read(document.blob_path)
         result = extractor.extract(content, filename=document.original_filename)
-        saved = save_result(session, company, document_id, run_id, result, bank_key)
+        raw_path = None
+        if result.raw is not None:  # kept, so it can be read again without paying (ai-replay)
+            raw_path = storage.save(
+                json.dumps(result.raw, default=str).encode("utf-8"),
+                filename=f"{document_id}-{run_id}.azure.json",
+            ).path
+        saved = save_result(
+            session, company, document_id, run_id, result, bank_key, qr_keys=qr_keys
+        )
         session.execute(
             text(q.FINISH_EXTRACTION),
             {
@@ -72,6 +100,8 @@ def extract_document(
                 "model_id": result.model_id,
                 "pages": result.pages,
                 "error": None,
+                "raw_path": raw_path,
+                "notes": json.dumps(list(result.notes)),
             },
         )
         kind = "not_an_invoice" if saved is None else result.document_kind
@@ -104,15 +134,21 @@ def save_result(
     run_id: uuid.UUID | None,
     result: ExtractedInvoice,
     bank_key: bytes,
+    *,
+    qr_keys: list[Any] | None = None,
 ) -> SavedInvoice | None:
     """Saves an extraction as an invoice in "needs_review". None if it isn't an invoice."""
     if result.document_kind == "not_an_invoice":
         return None
+    result = our_gstin_as_buyer(session, company.company_id, result)
+    result, qr_signature = check_qr(result, qr_keys or [])
     f = result.get
     vendor_gstin = n.clean_code(f("vendor_gstin").value)
     buyer_gstin = n.clean_code(f("buyer_gstin").value)
     vendor_name = n.clean(f("vendor_name").value)
-    vendor_id = find_vendor(session, company.company_id, vendor_gstin, vendor_name)
+    vendor_id, vendor_match = match_vendor(
+        session, company.company_id, vendor_gstin, vendor_name, n.clean_code(f("vendor_pan").value)
+    )
     buyer_id = find_buyer(session, company.company_id, buyer_gstin)
     account = n.digits(f("bank_account_no").value)
     account_hash, last4 = bank_fingerprint(account, bank_key) if account else (None, None)
@@ -160,6 +196,16 @@ def save_result(
     ):
         values[name] = n.parse_money(f(name).value) or ZERO
     invoice_id = _uuid(session.execute(text(q.INSERT_INVOICE), values).scalar_one())
+    session.execute(
+        text(q.SET_READ_RESULT),
+        {
+            "invoice_id": invoice_id,
+            "irn_status": qr_signature
+            if qr_signature in ("verified", "invalid")
+            else "not_checked",
+            "vendor_match": vendor_match,
+        },
+    )
 
     for name, fld in result.fields.items():
         shown = n.mask_account(account) if name == "bank_account_no" else fld.value
@@ -249,20 +295,106 @@ def create_blank_invoice(
 def find_vendor(
     session: Session, company_id: uuid.UUID, gstin: str | None, name: str | None
 ) -> uuid.UUID | None:
-    """GSTIN first (exact); otherwise the most similar vendor name, if similar enough."""
-    if gstin and not gstin_problem(gstin):
+    """The vendor's id (see match_vendor)."""
+    return match_vendor(session, company_id, gstin, name)[0]
+
+
+PAN_SHAPE = 10
+NAME_TIEBREAK = 0.3  # several vendor codes share the PAN: the name must point to one of them
+
+
+def match_vendor(
+    session: Session,
+    company_id: uuid.UUID,
+    gstin: str | None,
+    name: str | None,
+    pan: str | None = None,
+) -> VendorMatch:
+    """Which BC vendor sent the invoice, and how we know (B1).
+
+    1. GSTIN, exactly as in BC
+    2. PAN: printed on the invoice, or inside the GSTIN (a vendor's new state registration
+       not in BC yet). Several vendor codes may share a PAN (client requirement): then the
+       most similar name decides; if it can't, a person chooses.
+    3. the most similar name, if similar enough
+    The bank account printed on the invoice is never used: it's only compared later (A5).
+    """
+    valid_gstin = bool(gstin) and not gstin_problem(gstin or "")
+    if valid_gstin:
         row = session.execute(
             text(q.FIND_VENDOR_BY_GSTIN), {"company_id": company_id, "gstin": gstin}
         ).first()
         if row:
-            return _uuid(row.id)
+            return _uuid(row.id), "gstin"
+    pans = [p for p in (pan, gstin[2:12] if valid_gstin and gstin else None) if p]
+    for candidate in dict.fromkeys(pans):
+        if len(candidate) != PAN_SHAPE:
+            continue
+        rows = session.execute(
+            text(q.FIND_VENDORS_BY_PAN), {"company_id": company_id, "pan": candidate, "name": name}
+        ).all()
+        if len(rows) == 1:
+            return _uuid(rows[0].id), "pan"
+        if len(rows) > 1:
+            best, second = float(rows[0].score or 0), float(rows[1].score or 0)
+            if best >= NAME_TIEBREAK and best > second:
+                return _uuid(rows[0].id), "pan"
+            return None, None  # same PAN on several vendor codes: a person picks
     if name:
         row = session.execute(
             text(q.FIND_VENDOR_BY_NAME), {"company_id": company_id, "name": name}
         ).first()
         if row:
-            return _uuid(row.id)
-    return None
+            return _uuid(row.id), "name"
+    return None, None
+
+
+def check_qr(result: ExtractedInvoice, keys: list[Any]) -> tuple[ExtractedInvoice, str | None]:
+    """Checks the e-invoice QR's signature and adjusts what was taken from the QR.
+
+    verified: kept as read. Not checked (no IRP key configured): at most 0.9. Invalid: the
+    QR's values are distrusted (red) and validation raises a high exception.
+    """
+    if not result.qr_token:
+        return result, None
+    signature = einvoice_qr.verify(result.qr_token, keys)
+    if signature in ("verified", "not_signed"):
+        suffix = " (QR signature verified)" if signature == "verified" else ""
+        if not suffix:
+            return result, signature
+        cap, extra = 1.0, suffix
+    elif signature == "not_checked":
+        cap, extra = QR_UNCHECKED_CONFIDENCE, " (QR signature not checked: no IRP key set)"
+    else:
+        cap, extra = QR_INVALID_CONFIDENCE, " - but the QR's signature doesn't match"
+    fields = {
+        name: replace(fld, confidence=min(fld.confidence, cap), note=(fld.note or "") + extra)
+        if fld.source == "qr"
+        else fld
+        for name, fld in result.fields.items()
+    }
+    return replace(result, fields=fields), signature
+
+
+def our_gstin_as_buyer(
+    session: Session, company_id: uuid.UUID, result: ExtractedInvoice
+) -> ExtractedInvoice:
+    """Moves our own GSTIN to buyer_gstin if the reader put it in vendor_gstin.
+
+    On an invoice we receive, our GSTIN is always the buyer's. A reader can still mix them
+    up when our GSTIN is printed first or the vendor's is missing. Left alone when both
+    GSTINs are ours (a transfer between our own registrations).
+    """
+    vendor, buyer = result.fields.get("vendor_gstin"), result.fields.get("buyer_gstin")
+    if vendor is None or find_buyer(session, company_id, n.clean_code(vendor.value)) is None:
+        return result
+    if buyer is not None and find_buyer(session, company_id, n.clean_code(buyer.value)):
+        return result
+    fields = {k: v for k, v in result.fields.items() if k not in ("vendor_gstin", "buyer_gstin")}
+    fields["buyer_gstin"] = vendor
+    if buyer is not None:
+        fields["vendor_gstin"] = buyer
+    return replace(result, fields=fields)
 
 
 def find_buyer(session: Session, company_id: uuid.UUID, gstin: str | None) -> uuid.UUID | None:
@@ -351,6 +483,8 @@ def _field(
             "confidence": round(Decimal(str(fld.confidence)), 4),
             "page_no": fld.page,
             "bounding_box": json.dumps(list(fld.box)) if fld.box else None,
+            "source": fld.source,
+            "note": fld.note,
         },
     )
 

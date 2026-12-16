@@ -8,6 +8,8 @@ uv run python -m app.cli make-samples    write the sample invoice PDFs to sample
 uv run python -m app.cli fake-bc receive PO-1004 40   fake BC only: goods received in BC
 uv run python -m app.cli bc-quality      what in the synced BC data needs fixing (B0)
 uv run python -m app.cli bc-webhooks [status|ensure|remove]   BC change notifications (B0)
+uv run python -m app.cli ai-pilot D:\\pilot [--template] [--fresh]   reading accuracy (B1)
+uv run python -m app.cli ai-replay [--limit 20]   read saved Azure answers again, free (B1)
 """
 
 import argparse
@@ -331,6 +333,111 @@ def make_samples(out: Path) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ B1: reading invoices
+
+
+def ai_pilot(folder: Path, models: list[str], template: bool, fresh: bool) -> int:
+    """Reads the pilot invoices with each model and compares with expected.csv."""
+    from app.ai import pilot
+    from app.ai.azure_di import AzureInvoiceExtractor
+    from app.ai.interpret import interpret
+
+    if not folder.is_dir():
+        print(f"Folder {folder} not found")
+        return 1
+    if template:
+        path = pilot.write_template(folder)
+        print(f"Fill in {path} (one row per invoice and field), then run without --template.")
+        return 0
+    expected_csv = folder / "expected.csv"
+    if not expected_csv.exists():
+        print(f"{expected_csv} not found: run with --template first, then fill it in.")
+        return 1
+    expected = pilot.read_expected(expected_csv)
+    files = [f for f in pilot.invoice_files(folder) if f.name in expected]
+    if not files:
+        print("No invoice in expected.csv matches a file in the folder.")
+        return 1
+    settings = get_settings()
+    comparisons = []
+    called = 0
+    for model in models:
+        extractor = None
+        for file in files:
+            cache = pilot.cached_answer(folder, model, file)
+            if cache.exists() and not fresh:
+                import json
+
+                data = json.loads(cache.read_text(encoding="utf-8"))
+            else:
+                if extractor is None:
+                    extractor = AzureInvoiceExtractor(
+                        settings.model_copy(update={"azure_di_model": model})
+                    )
+                print(f"  Azure {model}: {file.name}")
+                data = extractor.analyze(file.read_bytes(), filename=file.name)
+                pilot.save_answer(cache, data)
+                called += 1
+            comparisons += pilot.compare(file.name, model, expected[file.name], interpret(data))
+    print()
+    for line in pilot.report(comparisons, models):
+        print(line)
+    details = folder / "pilot_report.csv"
+    pilot.write_details(details, comparisons)
+    print(f"\nEvery value: {details}. Azure calls this run: {called} (saved answers reused).")
+    return 0
+
+
+def ai_replay(limit: int) -> int:
+    """Reads saved Azure answers again with the current rules; shows what would change.
+
+    Nothing is changed in the database: it's for checking a rule improvement on real
+    invoices without paying Azure again.
+    """
+    import json
+
+    from app.ai.interpret import interpret
+    from app.integrations.storage.factory import get_storage
+
+    settings = get_settings()
+    storage = get_storage(settings)
+    rows_sql = text(
+        "SELECT r.id, r.raw_result_blob_path, d.original_filename, i.id AS invoice_id "
+        "FROM pay.extraction_run r JOIN pay.document d ON d.id = r.document_id "
+        "JOIN pay.invoice i ON i.document_id = d.id "
+        "WHERE r.raw_result_blob_path IS NOT NULL AND r.status = 'succeeded' "
+        "ORDER BY r.started_at DESC LIMIT :limit"
+    )
+    fields_sql = text(
+        "SELECT field_name, raw_value FROM pay.extracted_field "
+        "WHERE extraction_run_id = :run_id AND invoice_line_id IS NULL"
+    )
+    changed = 0
+    with _session_factory()() as session:
+        runs = session.execute(rows_sql, {"limit": limit}).all()
+        if not runs:
+            print("No saved Azure answers yet (they're kept from B1 on, with AI_PROVIDER=azure).")
+            return 0
+        for run in runs:
+            data = json.loads(storage.read(run.raw_result_blob_path).decode("utf-8"))
+            now = interpret(data)
+            before = {f.field_name: f.raw_value for f in session.execute(
+                fields_sql, {"run_id": run.id})}  # fmt: skip
+            diffs = [
+                (name, before.get(name), now.fields[name].value if name in now.fields else None)
+                for name in sorted(set(before) | set(now.fields))
+                if name != "bank_account_no"
+                and before.get(name) != (now.fields[name].value if name in now.fields else None)
+            ]
+            if diffs:
+                changed += 1
+                print(f"{run.original_filename}")
+                for name, old, new in diffs:
+                    print(f"    {name:<16} {old!s:<30} -> {new}")
+    print(f"\n{len(runs)} invoice(s) read again, {changed} would read differently.")
+    return 0
+
+
 def _is_uuid(value: str) -> bool:
     try:
         uuid.UUID(value)
@@ -369,7 +476,21 @@ def main(argv: list[str] | None = None) -> int:
     pay_cmd = fake_actions.add_parser("pay", help="pay a posted invoice in BC (MSME, A8)")
     pay_cmd.add_argument("invoice_no", help="the vendor's invoice no., e.g. SPI/2291")
     pay_cmd.add_argument("amount", nargs="?", help="default: everything still owed")
+    pilot_cmd = commands.add_parser("ai-pilot", help="reading accuracy on real invoices (B1)")
+    pilot_cmd.add_argument("folder", type=Path, help="folder with the invoices and expected.csv")
+    pilot_cmd.add_argument("--template", action="store_true", help="write expected.csv to fill in")
+    pilot_cmd.add_argument("--fresh", action="store_true", help="call Azure again (costs pages)")
+    pilot_cmd.add_argument(
+        "--models", default="prebuilt-layout,prebuilt-invoice", help="comma-separated"
+    )
+    replay_cmd = commands.add_parser("ai-replay", help="read saved Azure answers again (free)")
+    replay_cmd.add_argument("--limit", type=int, default=20)
     args = parser.parse_args(argv)
+    if args.command == "ai-pilot":
+        models = [m.strip() for m in args.models.split(",") if m.strip()]
+        return ai_pilot(args.folder, models, args.template, args.fresh)
+    if args.command == "ai-replay":
+        return ai_replay(args.limit)
     if args.command == "seed-local":
         return seed_local()
     if args.command == "bc-check":
