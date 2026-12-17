@@ -263,6 +263,14 @@ GET_LINE_ID = (
 
 # ------------------------------------------------------------------ review
 
+# B4b: what was read before a person changed it (for per-vendor learning)
+FIELD_AS_READ = """
+SELECT raw_value, normalized_value, source FROM pay.extracted_field
+WHERE invoice_id = :invoice_id AND field_name = :field_name
+  AND invoice_line_id IS NOT DISTINCT FROM CAST(:line_id AS uuid)
+LIMIT 1
+"""
+
 MARK_FIELD_CORRECTED = """
 UPDATE pay.extracted_field
 SET corrected_value = :value, corrected_by = :user_id, corrected_at = now()

@@ -76,6 +76,7 @@ interface WbLine {
   differences: Difference[];
   receipts: ReceiptRow[];
   charge_assignments: ChargeShare[];
+  dimensions?: { location_code: string | null; dimension_1_code: string | null; dimension_2_code: string | null; amount: string; source: string }[];
 }
 interface Wb {
   status: string;
@@ -84,6 +85,7 @@ interface Wb {
   match: string | null;
   notes: string[];
   lines: WbLine[];
+  dimension_warnings?: string[];
   totals: Record<"billed" | "debit_note" | "waiting" | "undecided" | "to_pay", string>;
 }
 interface SearchRow {
@@ -107,6 +109,42 @@ const LABEL: Record<string, string> = {
   extra_charge: "Extra charge",
 };
 const n = (v: string | null) => (v === null ? "—" : String(Number(v)));
+
+const DIM_SOURCE: Record<string, string> = {
+  receipt: "from the receipt",
+  po: "from the PO line",
+  charge: "from the receipts the charge is spread over",
+  vendor: "vendor default",
+  manual: "set by a person",
+};
+
+function DimensionEditor(props: { line: WbLine; onSave: (v: Record<string, string> | null) => void }) {
+  const first = props.line.dimensions?.[0];
+  const [v, setV] = useState<Record<string, string>>({
+    location_code: first?.location_code ?? "",
+    dimension_1_code: first?.dimension_1_code ?? "",
+    dimension_2_code: first?.dimension_2_code ?? "",
+  });
+  return (
+    <div style={{ display: "flex", gap: 6, alignItems: "center", paddingLeft: 12, flexWrap: "wrap" }}>
+      {(
+        [
+          ["location_code", "Location"],
+          ["dimension_1_code", "Division (dim. 1)"],
+          ["dimension_2_code", "Dimension 2"],
+        ] as [string, string][]
+      ).map(([k, label]) => (
+        <Input key={k} size="small" placeholder={label} value={v[k]} onChange={(_, d) => setV({ ...v, [k]: d.value })} style={{ width: 130 }} />
+      ))}
+      <Button size="small" appearance="primary" onClick={() => props.onSave(v)}>
+        Set for the whole line
+      </Button>
+      <Button size="small" onClick={() => props.onSave(null)}>
+        Back to automatic
+      </Button>
+    </div>
+  );
+}
 
 function ReceiptPicker(props: { line: WbLine; onSave: (picks: { receipt_line_id: string; qty: string }[]) => void }) {
   const [qty, setQty] = useState<Record<string, string>>(() =>
@@ -242,7 +280,7 @@ function ChargeAssigner(props: {
 export default function Workbench({ invoiceId, me, onChanged }: { invoiceId: string; me: Me | null; onChanged: () => void }) {
   const [wb, setWb] = useState<Wb | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
-  const [open, setOpen] = useState<Record<string, "receipts" | "charge" | null>>({});
+  const [open, setOpen] = useState<Record<string, "receipts" | "charge" | "dims" | null>>({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const canChange = hasRole(me, "ap_clerk", "ap_manager", "purchase", "stores");
@@ -286,6 +324,11 @@ export default function Workbench({ invoiceId, me, onChanged }: { invoiceId: str
           <MessageBarBody>{message}</MessageBarBody>
         </MessageBar>
       )}
+      {(wb.dimension_warnings ?? []).map((w, i) => (
+        <Caption1 key={`w${i}`} style={{ color: "#bc4b09" }}>
+          ⚠ {w}
+        </Caption1>
+      ))}
       {wb.notes.map((note, i) => (
         <Caption1 key={i}>ℹ {note}</Caption1>
       ))}
@@ -306,6 +349,14 @@ export default function Workbench({ invoiceId, me, onChanged }: { invoiceId: str
               {c.treatment === "item_charge" ? "item charge" : "G/L"}
             </Caption1>
           ))}
+          {(line.dimensions ?? []).length > 0 && (
+            <Caption1>
+              ↳ Location · Division:{" "}
+              {(line.dimensions ?? [])
+                .map((d) => `${d.location_code ?? "—"} · ${d.dimension_1_code ?? "—"}${d.dimension_2_code ? ` · ${d.dimension_2_code}` : ""} ₹${formatMoney(d.amount)} (${DIM_SOURCE[d.source] ?? d.source})`)
+                .join(" / ")}
+            </Caption1>
+          )}
           {line.differences.map((d) => (
             <div key={d.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <Badge appearance="outline" color={d.within_tolerance ? "warning" : "danger"}>
@@ -346,12 +397,26 @@ export default function Workbench({ invoiceId, me, onChanged }: { invoiceId: str
                   Spread as a charge…
                 </Button>
               )}
+              <Button size="small" appearance="subtle" onClick={() => setOpen({ [line.line_no]: open[line.line_no] === "dims" ? null : "dims" })}>
+                Location / Division…
+              </Button>
             </div>
           )}
           {open[line.line_no] === "receipts" && (
             <ReceiptPicker
               line={line}
               onSave={(picks) => run(putJson(`/api/v1/invoices/${invoiceId}/lines/${line.line_no}/receipts`, { picks }), "Matching again with your receipts")}
+            />
+          )}
+          {open[line.line_no] === "dims" && (
+            <DimensionEditor
+              line={line}
+              onSave={(v) =>
+                run(
+                  putJson(`/api/v1/invoices/${invoiceId}/lines/${line.line_no}/dimensions`, v ?? {}),
+                  v ? "Location / Division set" : "Worked out again",
+                )
+              }
             />
           )}
           {open[line.line_no] === "charge" && (

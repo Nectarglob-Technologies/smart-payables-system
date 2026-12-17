@@ -28,6 +28,7 @@ from app.core.users import CompanyContext
 from app.integrations.storage.base import DocumentStorage
 from app.services.bc_sync.mapping import bank_fingerprint, gstin_problem
 from app.services.exceptions import service as exceptions
+from app.services.invoices import learning
 from app.services.invoices import normalize as n
 from app.services.invoices import sql as q
 
@@ -149,6 +150,12 @@ def save_result(
     vendor_id, vendor_match = match_vendor(
         session, company.company_id, vendor_gstin, vendor_name, n.clean_code(f("vendor_pan").value)
     )
+    printed: dict[tuple[Any, ...], str | None] = {}
+    if vendor_id is not None:  # B4b: what people taught us about this vendor's invoices
+        result, printed = learning.apply(session, vendor_id, result)
+        f = result.get
+        vendor_gstin = n.clean_code(f("vendor_gstin").value)
+        buyer_gstin = n.clean_code(f("buyer_gstin").value)
     buyer_id = find_buyer(session, company.company_id, buyer_gstin)
     account = n.digits(f("bank_account_no").value)
     account_hash, last4 = bank_fingerprint(account, bank_key) if account else (None, None)
@@ -219,6 +226,8 @@ def save_result(
 
     for name, fld in result.fields.items():
         shown = n.mask_account(account) if name == "bank_account_no" else fld.value
+        if ("header", name) in printed:  # learned: keep what was printed, to undo
+            shown = printed[("header", name)]
         _field(
             session, invoice_id, None, run_id, name, fld, shown, _normal(name, fld.value, values)
         )
@@ -256,7 +265,7 @@ def save_result(
                 run_id,
                 name,
                 fld,
-                fld.value,
+                printed.get(("line", line_no - 1, name), fld.value),
                 _normal(name, fld.value, {}),
             )
 

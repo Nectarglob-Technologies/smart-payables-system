@@ -319,7 +319,9 @@ RETURNING (xmax = 0) AS inserted
 
 LIST_VENDORS = """
 SELECT v.erp_no, v.name, v.pan, v.is_blocked, g.gstin, b.account_last4, b.ifsc, v.synced_at,
-       v.msme_category, v.msme_activity, v.udyam_no, v.payment_terms_days, v.no_po_needed
+       v.msme_category, v.msme_activity, v.udyam_no, v.payment_terms_days, v.no_po_needed,
+       v.gst_vendor_type, v.default_location_code, v.default_dimension_1_code,
+       v.default_dimension_2_code
 FROM pay.vendor v
 LEFT JOIN pay.vendor_gstin g ON g.vendor_id = v.id AND g.is_primary
 LEFT JOIN LATERAL (
@@ -336,6 +338,15 @@ UPDATE pay.vendor SET no_po_needed = :value
 WHERE company_id = :company_id AND erp_no = :erp_no
 RETURNING id
 """
+
+SET_VENDOR_DEFAULTS = """
+UPDATE pay.vendor SET default_location_code = :location_code,
+    default_dimension_1_code = :dimension_1_code, default_dimension_2_code = :dimension_2_code
+WHERE company_id = :company_id AND erp_no = :erp_no
+RETURNING id
+"""
+
+VENDOR_BY_NO = "SELECT id FROM pay.vendor WHERE company_id = :company_id AND erp_no = :erp_no"
 
 LIST_ORDERS = """
 SELECT po.id, po.po_no, po.order_date, po.status, po.amount_excl_tax, v.erp_no AS vendor_no,

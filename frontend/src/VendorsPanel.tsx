@@ -11,6 +11,7 @@ import {
   TableRow,
 } from "@fluentui/react-components";
 import { ApiError, formatDateTime, getJson, hasRole, Me, putJson } from "./api";
+import VendorDetail from "./VendorDetail";
 
 interface Vendor {
   erp_no: string;
@@ -26,11 +27,16 @@ interface Vendor {
   udyam_no: string | null;
   payment_terms_days: number | null;
   no_po_needed?: boolean; // B3
+  gst_vendor_type?: string; // B4a
+  default_location_code?: string | null; // B4b
+  default_dimension_1_code?: string | null;
+  default_dimension_2_code?: string | null;
 }
 
 export default function VendorsPanel({ me }: { me?: Me | null }) {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [openNo, setOpenNo] = useState<string | null>(null);
   const canSet = hasRole(me ?? null, "vendor_master", "ap_manager");
 
   const load = useCallback(() => {
@@ -53,6 +59,18 @@ export default function VendorsPanel({ me }: { me?: Me | null }) {
     );
   }
   if (vendors.length === 0) return <p>No vendors yet: run a sync on the BC sync tab.</p>;
+  const opened = vendors.find((v) => v.erp_no === openNo);
+  if (opened)
+    return (
+      <VendorDetail
+        vendor={opened}
+        me={me ?? null}
+        onClose={() => {
+          setOpenNo(null);
+          load();
+        }}
+      />
+    );
 
   return (
     <Table size="small" aria-label="Vendors">
@@ -67,13 +85,18 @@ export default function VendorsPanel({ me }: { me?: Me | null }) {
           <TableHeaderCell>Terms</TableHeaderCell>
           <TableHeaderCell>Blocked</TableHeaderCell>
           <TableHeaderCell>Bills without PO</TableHeaderCell>
+          <TableHeaderCell>Type · default location</TableHeaderCell>
           <TableHeaderCell>Synced</TableHeaderCell>
         </TableRow>
       </TableHeader>
       <TableBody>
         {vendors.map((v) => (
           <TableRow key={v.erp_no}>
-            <TableCell>{v.erp_no}</TableCell>
+            <TableCell>
+              <a href="#" title="Defaults and what we learned" onClick={(e) => { e.preventDefault(); setOpenNo(v.erp_no); }}>
+                {v.erp_no}
+              </a>
+            </TableCell>
             <TableCell>{v.name}</TableCell>
             <TableCell>{v.gstin ?? "—"}</TableCell>
             <TableCell>{v.pan ?? "—"}</TableCell>
@@ -91,6 +114,10 @@ export default function VendorsPanel({ me }: { me?: Me | null }) {
                 title="Electricity, rent ...: the 'no PO' check passes for this vendor"
                 onChange={(_, d) => setNoPo(v, !!d.checked)}
               />
+            </TableCell>
+            <TableCell>
+              {v.gst_vendor_type && v.gst_vendor_type !== "registered" ? `${v.gst_vendor_type} · ` : ""}
+              {v.default_location_code ? `${v.default_location_code}${v.default_dimension_1_code ? ` · ${v.default_dimension_1_code}` : ""}` : "—"}
             </TableCell>
             <TableCell>{formatDateTime(v.synced_at)}</TableCell>
           </TableRow>

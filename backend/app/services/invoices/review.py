@@ -20,6 +20,7 @@ from app.services import audit
 from app.services.approvals import service as approvals
 from app.services.bc_sync.mapping import bank_fingerprint, gstin_problem
 from app.services.exceptions import sql as eq
+from app.services.invoices import learning
 from app.services.invoices import normalize as n
 from app.services.invoices import sql as q
 from app.services.invoices.extraction import (
@@ -415,6 +416,8 @@ def detail(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> 
             for line in lines
         ],
         "checks": [asdict(c) for c in checks(inv, lines, fields)],
+        # B4b: where each line's cost goes in BC (worked out after matching)
+        "dimensions": _dimensions(session, inv),
         "payment_hold": inv.payment_hold,
         "payment_hold_reason": inv.payment_hold_reason,
         "payment": {
@@ -433,6 +436,14 @@ def detail(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> 
             for r in session.execute(text(eq.FOR_INVOICE), {"invoice_id": invoice_id})
         ],
     }
+
+
+def _dimensions(session: Session, inv: Any) -> dict[str, Any]:
+    from app.services.matching import dimensions
+
+    rows = dimensions.for_invoice(session, inv.id)
+    warnings = dimensions.warnings(session, inv.id) if inv.status not in EDITABLE else []
+    return {"rows": rows, "warnings": warnings}
 
 
 def _validation(session: Session, invoice_id: uuid.UUID) -> dict[str, Any] | None:
@@ -508,7 +519,7 @@ def correct_field(
     else:
         raise ReviewError(422, f"Field {field} can't be changed")
 
-    _mark_corrected(session, user, invoice_id, None, field, stored)
+    _mark_corrected(session, user, invoice_id, None, field, stored, inv.vendor_id)
     audit.record(
         session,
         audit.actor_for(user),
@@ -713,7 +724,7 @@ def _correct_line(
         session.execute(
             text(SET_LINE_ITEM), {"item_id": item_id, "invoice_id": inv.id, "line_no": line_no}
         )
-    _mark_corrected(session, user, inv.id, line_id.id, field, _shown(parsed))
+    _mark_corrected(session, user, inv.id, line_id.id, field, _shown(parsed), inv.vendor_id)
     audit.record(
         session,
         audit.actor_for(user),
@@ -769,6 +780,7 @@ def _mark_corrected(
     line_id: Any,
     field: str,
     value: str | None,
+    vendor_id: uuid.UUID | None = None,
 ) -> None:
     params = {
         "invoice_id": invoice_id,
@@ -777,8 +789,19 @@ def _mark_corrected(
         "value": value,
         "user_id": user.id,
     }
+    before = session.execute(text(q.FIELD_AS_READ), params).first()
     if session.execute(text(q.MARK_FIELD_CORRECTED), params).first() is None:
         session.execute(text(q.INSERT_CORRECTED_FIELD), params)
+    # B4b: remember the correction for this vendor (or switch off a lesson that was undone)
+    scope = "line" if line_id is not None else "header"
+    if before is not None and before.source == "learned":
+        if learning.key(field, value) == learning.key(field, before.raw_value):
+            learning.undo(session, vendor_id, scope, field, before.raw_value,
+                          before.normalized_value)  # fmt: skip
+        return
+    read = before.normalized_value if before is not None else None
+    learning.record(session, vendor_id, invoice_id, scope, field, read, value,
+                    before.source if before is not None else None)  # fmt: skip
 
 
 def _parse(parser: Parser, value: str | None, field: str) -> Any:

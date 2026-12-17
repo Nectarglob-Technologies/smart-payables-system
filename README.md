@@ -80,7 +80,9 @@ bank change); problems become exceptions on the Exceptions tab for the right tea
 PO, date, GST-credit-deadline and place-of-supply checks, reason codes for closing, passing an
 exception on, and the **Ageing** view (needs BC connector 1.3.0.0 for locations). B4a adds
 vendor types from BC (import with Bill of Entry and exchange rate, unregistered, composition,
-exempted, SEZ), reverse charge (rule table) and handwritten bills.
+exempted, SEZ), reverse charge (rule table) and handwritten bills. B4b adds Division /
+Location on every invoice line (split per receipt location) and per-vendor learning from
+corrections.
 
 ## Matching
 

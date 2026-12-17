@@ -23,7 +23,7 @@ from app.services.approvals import service as approvals
 from app.services.exceptions import service as exceptions
 from app.services.exceptions import sql as eq
 from app.services.invoices.normalize import po_numbers
-from app.services.matching import charges, engine
+from app.services.matching import charges, dimensions, engine
 from app.services.matching import sql as q
 
 MATCHABLE = ("validating", "exception", "pending_approval")
@@ -94,6 +94,7 @@ def match_invoice(
                 "confidence": a.confidence,
             },
         )
+    dimensions.refresh(session, invoice_id)  # B4b: Division / Location per line
 
     open_problems: dict[str, list[engine.Variance]] = defaultdict(list)
     for v in result.variances:

@@ -97,6 +97,27 @@ def assign_charge(
     return {"ok": True, "shares": shares}
 
 
+class DimensionsIn(BaseModel):
+    location_code: str | None = None
+    dimension_1_code: str | None = None
+    dimension_2_code: str | None = None
+
+
+@router.put("/invoices/{invoice_id}/lines/{line_no}/dimensions")
+def set_dimensions(
+    invoice_id: uuid.UUID, line_no: int, body: DimensionsIn, session: SessionDep, user: UserDep
+) -> list[dict[str, Any]]:
+    """B4b: Division / Location for the whole line; all empty = work it out again."""
+    from app.services.matching import dimensions
+
+    try:
+        rows = dimensions.set_line(session, user, invoice_id, line_no, body.model_dump())
+    except dimensions.DimensionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    session.commit()
+    return rows
+
+
 @router.get("/receipts/search")
 def search_receipts(
     session: SessionDep, user: UserDep, q: str = "", limit: int = 50

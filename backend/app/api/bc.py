@@ -1,5 +1,6 @@
 """BC sync screens: connection status, run the sync, and the copied vendors and orders."""
 
+import uuid
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.deps import SessionDep, SettingsDep, require_roles
+from app.api.deps import SessionDep, SettingsDep, UserDep, require_roles
 from app.core.users import CurrentUser
 from app.integrations.bc.base import BcClient
 from app.integrations.bc.factory import get_bc_client
@@ -104,6 +105,16 @@ class VendorOut(BaseModel):
     udyam_no: str | None = None
     payment_terms_days: int | None = None
     no_po_needed: bool = False  # B3: may bill without a PO (set in our app)
+    gst_vendor_type: str = "registered"  # B4a
+    default_location_code: str | None = None  # B4b: for lines without a PO
+    default_dimension_1_code: str | None = None
+    default_dimension_2_code: str | None = None
+
+
+class VendorDefaultsIn(BaseModel):
+    location_code: str | None = None
+    dimension_1_code: str | None = None
+    dimension_2_code: str | None = None
 
 
 class NoPoIn(BaseModel):
@@ -248,9 +259,70 @@ def vendors(session: SessionDep, connection: ConnectionDep) -> list[VendorOut]:
             udyam_no=r.udyam_no,
             payment_terms_days=r.payment_terms_days,
             no_po_needed=bool(getattr(r, "no_po_needed", False)),
+            gst_vendor_type=getattr(r, "gst_vendor_type", None) or "registered",
+            default_location_code=getattr(r, "default_location_code", None),
+            default_dimension_1_code=getattr(r, "default_dimension_1_code", None),
+            default_dimension_2_code=getattr(r, "default_dimension_2_code", None),
         )
         for r in rows
     ]
+
+
+@router.put("/vendors/{erp_no}/defaults")
+def set_vendor_defaults(
+    erp_no: str,
+    body: VendorDefaultsIn,
+    session: SessionDep,
+    connection: ConnectionDep,
+    user: Annotated[CurrentUser, Depends(require_roles("vendor_master", "ap_manager"))],
+) -> dict[str, Any]:
+    """B4b: Division / Location for this vendor's lines that have no PO (kept in our database)."""
+    values = {k: (v or "").strip().upper() or None for k, v in body.model_dump().items()}
+    row = session.execute(
+        text(q.SET_VENDOR_DEFAULTS),
+        {**values, "company_id": connection.company_id, "erp_no": erp_no},
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Vendor {erp_no} not found")
+    audit.record(session, audit.actor_for(user), "vendor.defaults", "vendor", row.id, after=values)
+    session.commit()
+    return {"ok": True, "message": f"{erp_no}: defaults saved"}
+
+
+@router.get("/vendors/{erp_no}/learning")
+def vendor_learning(
+    erp_no: str, session: SessionDep, connection: ConnectionDep, user: UserDep
+) -> dict[str, Any]:
+    """B4b: what we learned from people's corrections on this vendor's invoices."""
+    from app.services.invoices import learning
+
+    vendor = session.execute(
+        text(q.VENDOR_BY_NO), {"company_id": connection.company_id, "erp_no": erp_no}
+    ).first()
+    if vendor is None:
+        raise HTTPException(status_code=404, detail=f"Vendor {erp_no} not found")
+    return learning.for_vendor(session, vendor.id)
+
+
+@router.delete("/vendors/{erp_no}/lessons/{lesson_id}")
+def delete_lesson(
+    erp_no: str,
+    lesson_id: uuid.UUID,
+    session: SessionDep,
+    connection: ConnectionDep,
+    user: Annotated[CurrentUser, Depends(require_roles("vendor_master", "ap_manager"))],
+) -> dict[str, Any]:
+    from app.services.invoices import learning
+
+    vendor = session.execute(
+        text(q.VENDOR_BY_NO), {"company_id": connection.company_id, "erp_no": erp_no}
+    ).first()
+    if vendor is None or not learning.delete(session, vendor.id, lesson_id):
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    audit.record(session, audit.actor_for(user), "vendor.lesson_deleted", "vendor", vendor.id,
+                 after={"lesson_id": str(lesson_id)})  # fmt: skip
+    session.commit()
+    return {"ok": True, "message": "Forgotten"}
 
 
 @router.put("/vendors/{erp_no}/no-po")

@@ -77,6 +77,9 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | Sync history | `GET /bc/sync-runs` |
 | Vendors, purchase orders | `GET /vendors`, `GET /purchase-orders` |
 | Vendor may bill without a PO (B3) | `PUT /vendors/{erp_no}/no-po` `{"no_po_needed": true}` |
+| Division / Location of an invoice line (B4b; all empty = automatic) | `PUT /invoices/{id}/lines/{line_no}/dimensions` `{"location_code", "dimension_1_code", "dimension_2_code"}` |
+| Vendor defaults for lines without a PO (B4b) | `PUT /vendors/{erp_no}/defaults` |
+| What we learned about a vendor; forget a lesson (B4b) | `GET /vendors/{erp_no}/learning`, `DELETE /vendors/{erp_no}/lessons/{id}` |
 | Bill of Entry of an import (B4) | `GET`, `PUT /invoices/{id}/bill-of-entry` `{"boe_no", "boe_date", "port_code", "assessable_value", "basic_customs_duty", "social_welfare_surcharge", "igst_paid"}` |
 
 ## Platform

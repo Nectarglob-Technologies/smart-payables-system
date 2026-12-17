@@ -28,7 +28,7 @@ interface FieldInfo {
   corrected: boolean;
   corrected_by: string | null;
   corrected_at: string | null;
-  source?: "page" | "qr" | "microsoft" | "calculated" | null; // B1: where the value came from
+  source?: "page" | "qr" | "microsoft" | "calculated" | "learned" | null; // B1: where the value came from
   note?: string | null;
 }
 
@@ -63,6 +63,15 @@ interface InvoiceException {
   resolution_note: string | null;
 }
 
+interface DimensionRow {
+  line_no: number;
+  location_code: string | null;
+  dimension_1_code: string | null;
+  dimension_2_code: string | null;
+  amount: string;
+  source: string;
+}
+
 interface Detail {
   id: string;
   status: string;
@@ -77,6 +86,7 @@ interface Detail {
   gst_vendor_type?: string | null; // B4
   is_handwritten?: boolean;
   rcm_tax_amount?: string | null;
+  dimensions?: { rows: DimensionRow[]; warnings: string[] }; // B4b
   irn_status?: string | null;
   reading?: { model: string | null; notes: string[] };
   can_edit: boolean;
@@ -401,6 +411,7 @@ const SOURCES: Record<string, string> = {
   microsoft: "from Microsoft's invoice model",
   calculated: "worked out",
   page: "read from the page",
+  learned: "learned from earlier corrections on this vendor's invoices",
 };
 
 function hint(info: FieldInfo | null | undefined): string {
@@ -480,7 +491,9 @@ function EditBox(props: {
 }) {
   const [text, setText] = useState(props.value ?? "");
   useEffect(() => setText(props.value ?? ""), [props.value]);
-  return (
+  // B4b: a learned value can be undone in one click (back to what was printed)
+  const learned = props.info?.source === "learned" && !props.info.corrected && !props.disabled;
+  const input = (
     <Input
       size="small"
       value={text}
@@ -495,6 +508,15 @@ function EditBox(props: {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
       }}
     />
+  );
+  if (!learned) return input;
+  return (
+    <span style={{ display: "flex", alignItems: "center", gap: 2 }}>
+      {input}
+      <Button size="small" appearance="subtle" title={`Learned value: undo (back to "${props.info?.raw ?? ""}")`} onClick={() => props.onSave(props.info?.raw ?? "")}>
+        ↶
+      </Button>
+    </span>
   );
 }
 
@@ -676,6 +698,11 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           {(detail.gst_vendor_type === "import" || (detail.header.currency ?? "INR") !== "INR") && (
             <BillOfEntry invoiceId={invoiceId} me={me} />
           )}
+          {(detail.dimensions?.warnings ?? []).map((w, i) => (
+            <MessageBar key={`dim${i}`} intent="warning">
+              <MessageBarBody>{w}</MessageBarBody>
+            </MessageBar>
+          ))}
           {detail.can_edit && detail.checks.map((c, i) => (
             <MessageBar key={i} intent={c.level === "error" ? "error" : c.level === "warning" ? "warning" : "info"}>
               <MessageBarBody>{c.message}</MessageBarBody>
@@ -736,6 +763,7 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
               ))}
               <TableHeaderCell style={{ width: 90 }}>Total</TableHeaderCell>
               <TableHeaderCell style={{ width: 80 }}>BC item</TableHeaderCell>
+              <TableHeaderCell style={{ width: 130 }}>Location · Division</TableHeaderCell>
               <TableHeaderCell style={{ width: 40 }} />
             </TableRow>
           </TableHeader>
@@ -756,6 +784,14 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
                 ))}
                 <TableCell style={{ textAlign: "right" }}>{formatMoney(line.values.line_total)}</TableCell>
                 <TableCell>{line.item_no ?? <Caption1>—</Caption1>}</TableCell>
+                <TableCell>
+                  <Caption1>
+                    {(detail.dimensions?.rows ?? [])
+                      .filter((d) => d.line_no === line.line_no)
+                      .map((d) => `${d.location_code ?? "—"} · ${d.dimension_1_code ?? "—"}${d.source === "manual" ? " (set)" : ""}`)
+                      .join(" / ") || "—"}
+                  </Caption1>
+                </TableCell>
                 <TableCell>
                   {editable && (
                     <Button

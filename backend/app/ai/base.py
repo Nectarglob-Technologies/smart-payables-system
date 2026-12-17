@@ -18,7 +18,7 @@ HEADER_FIELDS = (
 )  # fmt: skip
 
 # Where a value came from (extracted_field.source, B1). None = read by the extractor.
-FieldSource = Literal["page", "qr", "microsoft", "calculated"]
+FieldSource = Literal["page", "qr", "microsoft", "calculated", "learned"]  # learned: B4b
 
 LINE_FIELDS = (
     "description", "item_code", "hsn_sac_code", "qty", "uom", "unit_price", "taxable_amount",

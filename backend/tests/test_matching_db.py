@@ -367,3 +367,61 @@ def test_workbench_receipts_and_transport_charge(
     assert len(freight["charge_assignments"]) == 2
     with pytest.raises(workbench.WorkbenchError):  # an item line isn't a charge
         workbench.assign_charge(session, kavita, invoice_id, 1, [str(found[0]["id"])])
+
+
+# ------------------------------------------------------------------ B4b
+
+
+def test_lines_get_division_and_location(
+    session: Session, storage: LocalFolderStorage, setup: Setup
+) -> None:
+    from app.services.matching import dimensions
+
+    invoice_id = _ready(session, storage, setup, "A")  # rod and plates received at PUNE
+    rows = dimensions.for_invoice(session, invoice_id)
+    assert [
+        (r["line_no"], r["location_code"], r["dimension_1_code"], r["source"]) for r in rows
+    ] == [
+        (1, "PUNE", "AUTO", "receipt"),
+        (2, "PUNE", "AUTO", "receipt"),
+    ]
+    assert dimensions.warnings(session, invoice_id) == []
+
+    kavita = _user(session, setup.company, "kavita@example.com")
+    dimensions.set_line(session, kavita, invoice_id, 2,
+                        {"location_code": "blr", "dimension_1_code": "PROJ"})  # fmt: skip
+    matching.match_invoice(session, setup.company, invoice_id)  # a person's choice stays
+    line2 = [r for r in dimensions.for_invoice(session, invoice_id) if r["line_no"] == 2]
+    assert [(r["location_code"], r["source"]) for r in line2] == [("BLR", "manual")]
+    with pytest.raises(dimensions.DimensionError):
+        dimensions.set_line(session, kavita, invoice_id, 1, {"location_code": "MARS"})
+    dimensions.set_line(session, kavita, invoice_id, 2, None)  # back to automatic
+    line2 = [r for r in dimensions.for_invoice(session, invoice_id) if r["line_no"] == 2]
+    assert [(r["location_code"], r["source"]) for r in line2] == [("PUNE", "receipt")]
+
+
+def test_corrections_are_learned_per_vendor(
+    session: Session, storage: LocalFolderStorage, setup: Setup
+) -> None:
+    from app.services.invoices import learning, review
+
+    priya = _user(session, setup.company, "priya@example.com")
+    for code in ("BC", "F", "G"):  # Pune Fasteners prints PCS; we call it NOS
+        invoice_id = _invoice_id(session, _upload_and_read(session, storage, setup.company, code))
+        review.correct_field(session, priya, invoice_id, "uom", "NOS", line_no=1, bank_key=KEY)
+    vendor_id = session.execute(
+        text("SELECT id FROM pay.vendor WHERE company_id = :c AND erp_no = 'SP-V002'"),
+        {"c": setup.company.company_id},
+    ).scalar_one()
+    lessons = learning.for_vendor(session, vendor_id)["lessons"]
+    assert [
+        (x["field_name"], x["from_value"], x["to_value"], x["times_seen"]) for x in lessons
+    ] == [("uom", "PCS", "NOS", 3)]
+
+    fourth = _invoice_id(session, _upload_and_read(session, storage, setup.company, "X-RATE"))
+    line = review.detail(session, setup.company, fourth)["lines"][0]
+    assert line["values"]["uom"] == "NOS" and line["fields"]["uom"]["source"] == "learned"
+    # undo: back to what was printed switches the lesson off
+    review.correct_field(session, priya, fourth, "uom", "PCS", line_no=1, bank_key=KEY)
+    lesson = learning.for_vendor(session, vendor_id)["lessons"][0]
+    assert lesson["status"] == "off" and lesson["times_applied"] == 1

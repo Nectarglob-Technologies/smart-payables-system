@@ -28,7 +28,7 @@ from app.core.users import CompanyContext, CurrentUser
 from app.services import audit
 from app.services.exceptions import service as exceptions
 from app.services.exceptions import sql as eq
-from app.services.matching import charges, engine
+from app.services.matching import charges, dimensions, engine
 from app.services.matching import service as matching
 from app.services.matching import sql as q
 
@@ -92,6 +92,7 @@ def view(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> di
     )  # fmt: skip
     picks = session.execute(text(q.MANUAL_PICKS), {"invoice_id": invoice_id}).all()
     assigned = session.execute(text(q.CHARGE_ASSIGNMENTS), {"invoice_id": invoice_id}).all()
+    dims = dimensions.for_invoice(session, invoice_id)  # B4b
     run_status = run.status if run else None
 
     out_lines = []
@@ -146,6 +147,7 @@ def view(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> di
                     if line.item_id is None or r.item_id == line.item_id
                 ],  # fmt: skip
                 "charge_assignments": [_row(c) for c in assigned if c.invoice_line_id == line.id],
+                "dimensions": [d for d in dims if d["invoice_line_id"] == line.id],
             }
         )
     totals["to_pay"] = totals["billed"] - totals["debit_note"] - totals["waiting"]
@@ -158,6 +160,7 @@ def view(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> di
         "match": run_status,
         "notes": snapshot.get("notes", []),
         "lines": out_lines,
+        "dimension_warnings": dimensions.warnings(session, invoice_id),
         "totals": totals,
     }
 

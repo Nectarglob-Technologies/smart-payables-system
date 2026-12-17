@@ -115,6 +115,22 @@ longer belong to the PO line are ignored (automatic again).
 Tests: `tests\test_matching_b2.py` (no database) and the two `test_workbench_*` tests in
 `tests\test_matching_db.py`.
 
+## B4b: Division / Location per invoice line
+
+After every match each invoice line gets where its cost goes in BC: the **location** and the
+two global dimensions (**dimension 1 = Division**). In order:
+
+1. a person's choice (workbench → **Location / Division…**; "Back to automatic" undoes it)
+2. the receipts it's matched to; at different locations the line is **split** by the amount
+   matched at each (e.g. 600 KG at PUNE, 400 KG at BLR)
+3. the PO line (services, 2-way)
+4. a spread charge: like the receipt lines it's spread over
+5. the vendor's default (Vendors tab → vendor → Default Division / Location), for lines
+   without a PO
+
+A line left without a location or Division shows a warning on the invoice screen and in the
+workbench (BC would refuse to post it in B6). Stored in `invoice_line_dimension`.
+
 ## What's stored
 
 `match_run` (each attempt; `is_current` marks the latest; tolerances used),

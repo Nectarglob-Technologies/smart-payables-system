@@ -105,3 +105,20 @@ today's rules and lists what would read differently. Read-only and free.
 | Azure is busy ... (429) | free tier limit or too many calls: retried automatically |
 | Azure daily page limit reached | waits until tomorrow; raise `AZURE_DI_DAILY_PAGE_CAP` if needed |
 | EINVOICE_QR_KEYS: ... doesn't exist | fix the path, or leave it empty |
+
+
+## Per-vendor learning (B4b)
+
+Every correction on the review screen is remembered for the vendor and the field
+(`vendor_lesson`): "on Pune Fasteners invoices, UOM 'PCS' is 'NOS'", "place of supply not
+printed: 27". When that vendor's next invoice is read:
+
+- the same change made on **1-2** invoices: a hint next to the field ("last time changed to …")
+- on **3 or more**: applied by itself, marked **learned**, kept amber, with an undo button (↶)
+  next to the box; undoing switches the lesson off
+
+Only labels, codes and fixed values are learned (vendor/our GSTIN, place of supply, IFSC,
+currency, reverse charge; unit, HSN/SAC and item code on lines), never amounts, rates,
+quantities, numbers or dates. Lessons are per vendor. Vendors tab → click a vendor number:
+the lessons (seen, applied, on/off, **Forget**) and how many of its invoices needed no
+correction (the basis for "skip review for this vendor" later; not switched on).

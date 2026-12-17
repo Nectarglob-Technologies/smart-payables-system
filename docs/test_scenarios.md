@@ -163,6 +163,16 @@ Run a sync first (new vendors SP-V006, SP-V007 and PO-1011..1013), then `scripts
 | Handwritten | Upload HW | Yellow "Handwritten bill" banner; values amber |
 | Composition / unregistered | In BC set a vendor's GST Vendor Type, sync, upload one of its invoices with GST | GST exception "can't charge GST" |
 
+## Division / Location and learning (B4b): try it on the screen
+
+| Try | How | Expect |
+|---|---|---|
+| Location per line | Open any matched invoice (e.g. A after submit) | Lines column "Location · Division": PUNE · AUTO |
+| Change it | Workbench → line 2 → Location / Division… → BLR, PROJ → Set | "(set)"; stays after matching again; "Back to automatic" returns PUNE |
+| Vendor default | Vendors → click SP-V004 → Default location PUNE, Division AUTO → Save | Lines without a PO for this vendor get them |
+| Learning | On three Pune Fasteners invoices (BC, F, G) change line 1's UOM from PCS to NOS | Vendors → SP-V002: lesson "Unit: PCS → NOS, 3×, applied by itself" |
+| Learned value | Upload X-RATE (Pune Fasteners) | UOM shows NOS, amber, hint "learned …", ↶ undo button; undo → the lesson is "off" |
+
 ## Changing the data in tests
 
 ```python
