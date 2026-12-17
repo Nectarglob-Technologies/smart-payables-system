@@ -63,6 +63,10 @@ export function postJson<T>(url: string, body?: unknown): Promise<T> {
   });
 }
 
+export function putJson<T>(url: string, body: unknown): Promise<T> {
+  return call<T>(url, { method: "PUT", headers: headers(true), body: JSON.stringify(body) });
+}
+
 export function postForm<T>(url: string, form: FormData): Promise<T> {
   // No Content-Type here: the browser sets the multipart boundary itself.
   return call<T>(url, { method: "POST", headers: headers(false), body: form });

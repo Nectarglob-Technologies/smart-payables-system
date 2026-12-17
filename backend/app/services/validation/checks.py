@@ -367,10 +367,23 @@ class InvoiceKey:
 
 
 DUPLICATE_THRESHOLD = 0.6
+RECURRING_DAYS = 25  # same amount, similar number, a month apart: rent, AMC... not a duplicate
+
+
+def fiscal_year(on: date | None) -> int | None:
+    """Indian financial year by its starting year: 15-03-2027 -> 2026, 01-04-2027 -> 2027."""
+    if on is None:
+        return None
+    return on.year if on.month >= 4 else on.year - 1
 
 
 def duplicate_score(this: InvoiceKey, other: InvoiceKey) -> tuple[float, dict[str, Any]]:
-    """How likely `this` repeats `other` (same vendor assumed): 0.0 to 1.0, with reasons."""
+    """How likely `this` repeats `other` (same vendor, or same PAN): 0.0 to 1.0, with reasons.
+
+    The number is compared without punctuation ("INV-778" = "INV/778" = "inv 778"). The same
+    number is only a duplicate within one financial year: many vendors restart at 1 in April
+    (A9). Similar numbers with the same amount a month or more apart are recurring bills.
+    """
     a, b = _fold(this.invoice_no), _fold(other.invoice_no)
     number = SequenceMatcher(None, a, b).ratio() if a and b else 0.0
     same_amount = this.grand_total == other.grand_total
@@ -379,14 +392,19 @@ def duplicate_score(this: InvoiceKey, other: InvoiceKey) -> tuple[float, dict[st
         if this.invoice_date and other.invoice_date
         else None
     )
+    fy_this, fy_other = fiscal_year(this.invoice_date), fiscal_year(other.invoice_date)
+    same_year = fy_this is None or fy_other is None or fy_this == fy_other
     reasons = {
         "number_similarity": round(number, 2),
         "same_amount": same_amount,
         "days_apart": days,
+        "same_financial_year": same_year,
     }
-    if a and a == b:
+    if a and a == b and same_year:
         score = 1.0
-    elif number >= 0.85 and same_amount:
+    elif a and a == b:  # same number, another financial year: a restart, unless all agrees
+        score = 0.7 if same_amount and days is not None and days <= 7 else 0.0
+    elif number >= 0.85 and same_amount and (days is None or days <= RECURRING_DAYS):
         score = 0.95
     elif same_amount and days is not None and days <= 7:
         score = 0.9 if number >= 0.7 else 0.8

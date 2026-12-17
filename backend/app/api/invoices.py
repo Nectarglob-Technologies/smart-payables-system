@@ -105,6 +105,34 @@ def inbox(session: SessionDep, user: UserDep, limit: int = 200) -> list[InboxRow
     return [InboxRow.model_validate(r, from_attributes=True) for r in rows]
 
 
+class InvoiceLookup(BaseModel):
+    invoice_id: uuid.UUID
+    status: str
+    document_type: str
+    invoice_no: str | None
+    invoice_date: date | None
+    grand_total: Decimal | None
+    vendor_no: str
+    erp_document_no: str | None
+    erp_posted_document_no: str | None
+    payment_hold: bool | None
+
+
+@router.get("/invoices/lookup", response_model=list[InvoiceLookup])
+def lookup_invoice(
+    session: SessionDep, user: UserDep, vendor_no: str, invoice_no: str
+) -> list[InvoiceLookup]:
+    """Invoices with this vendor code and number ("INV-778" = "INV/778"), newest first (A9).
+
+    For pages inside the ERP (e.g. a BC vendor card showing an invoice's status).
+    """
+    rows = session.execute(
+        text(q.LOOKUP_INVOICE),
+        {"company_id": user.company.company_id, "vendor_no": vendor_no, "invoice_no": invoice_no},
+    )
+    return [InvoiceLookup.model_validate(r, from_attributes=True) for r in rows]
+
+
 @router.get("/invoices/{invoice_id}")
 def invoice_detail(invoice_id: uuid.UUID, session: SessionDep, user: UserDep) -> dict[str, Any]:
     data: dict[str, Any] = _run(review.detail, session, user.company, invoice_id)

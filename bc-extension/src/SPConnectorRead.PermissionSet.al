@@ -10,6 +10,7 @@ permissionset 50120 "SP CONNECTOR READ"
         tabledata Vendor = R,
         tabledata "Vendor Bank Account" = R,
         tabledata Item = R,
+        tabledata "Item Unit of Measure" = R,
         tabledata "Purchase Header" = R,
         tabledata "Purchase Line" = R,
         tabledata "Purch. Rcpt. Header" = R,
@@ -17,6 +18,10 @@ permissionset 50120 "SP CONNECTOR READ"
         tabledata "Vendor Ledger Entry" = R,
         tabledata "Detailed Vendor Ledg. Entry" = R,
         tabledata "Payment Terms" = R,
+        // 1.1.1 (A9): the local currency (LCY Code), read through the standard API v2.0
+        // companyInformation
+        tabledata "Company Information" = R,
+        tabledata "General Ledger Setup" = R,
         tabledata AllObjWithCaption = R,
         table "SP GST Registration Buffer" = X,
         tabledata "SP GST Registration Buffer" = RIMD,
@@ -31,5 +36,6 @@ permissionset 50120 "SP CONNECTOR READ"
         page "SP Purchase Receipt API" = X,
         page "SP Purchase Receipt Line API" = X,
         page "SP Posted Purch. Invoice API" = X,
-        page "SP Open Purch. Invoice API" = X;
+        page "SP Open Purch. Invoice API" = X,
+        page "SP Item Unit of Measure API" = X;
 }

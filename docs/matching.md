@@ -60,6 +60,61 @@ scripts\sync_bc.ps1                        # the receipt comes in; waiting invoi
 Saved in `backend\storage\fake_bc_changes.json`; `reset_local` deletes it. Every BC sync
 (button, background or script) re-queues the invoices waiting for goods.
 
+## B2: units, charges and the resolution workbench
+
+### Units of measure
+
+The invoice line is put into the PO's unit before matching: **1.2 MT at Rs 60,000** against a
+PO in KG becomes **1,200 KG at Rs 60**, and the screen notes the conversion. The item's own
+units come from BC (connector 1.2: `itemUnitsOfMeasure`, e.g. SP-ROD12 MT = 1000 KG,
+SP-BOLT10 BOX = 100 PCS); common units also convert without BC within one kind (KG/G/MT/QTL,
+PCS/DOZEN, M/CM/MM). Spellings are cleaned ("Kgs.", "Nos", "Ton"). Units that can't be
+converted are left as they are, with a note; the quantity/price difference then shows it.
+
+### Charges (freight, packing, loading, insurance, customs)
+
+Lines without an item are recognised as charges from the wording and the SAC code (9965
+transport → freight, 9985/9967 → packing/loading ...), saved in `invoice_line.charge_type`.
+
+| Case | What happens |
+|---|---|
+| The PO has a charge line (freight on PO-1005) | Matched to it like before (by description / price) |
+| Not on the PO, small | Within the **charge** row of match_tolerance (**2% of the invoice and at most Rs 1,000**): accepted automatically (`extra_charge`, within tolerance) |
+| Not on the PO, larger | `extra_charge` difference → missing_po exception → purchase: **pay it** or **don't pay it** (debit note line "Charge not ordered, not accepted") |
+| Another vendor's freight (transporter) | In the workbench, **Spread as a charge**: find the receipt lines (receipt no., delivery challan, PO, vendor or item, any vendor), spread **by value** (default) or **by quantity**; treatment **item charge** (default: adds to the stock cost in BC at posting, B6) or **G/L account**. The line is then left out of matching. |
+
+### A person's receipts
+
+**Choose receipts…** on an item line: the screen shows every receipt line of the vendor's open
+POs with received, invoiced in BC, claimed by our other invoices and still open; type the
+quantity to take from each (in the PO's unit). The invoice is matched again with
+`method = manual`. "Back to automatic" clears the choice. Picks of receipt lines that no
+longer belong to the PO line are ignored (automatic again).
+
+### The workbench (invoice screen → "Resolve the differences")
+
+| Difference | Choices |
+|---|---|
+| Price | Pay the invoice rate · Pay the PO rate (debit note for the difference) |
+| Quantity | Pay only what was received (debit note) · Hold the rest until it's received |
+| Not received | Hold until it's received |
+| Not on PO (item) | Pay it · Don't pay this line (debit note) |
+| Extra charge | Pay the charge · Don't pay the charge (debit note) |
+
+- One choice **per line** (A6's exception screen decides all differences of a type at once;
+  both still work).
+- Who can decide: the team the exception belongs to (purchase for price / not on PO / extra
+  charge, stores for quantity / not received), the AP manager, an escalation role, admin.
+  Choosing receipts and spreading charges: AP clerk, AP manager, purchase, stores.
+- When every difference of an exception is decided, the exception closes (or waits, when
+  something is on hold) and the invoice is checked again. All "debit note" choices go on
+  **one debit note per invoice**, made when approval starts (A7).
+- Totals: billed · debit note · on hold · undecided · **to pay** (before GST).
+- Quantity tolerance stays **0%** (the `quantity` row of match_tolerance; change it there).
+
+Tests: `tests\test_matching_b2.py` (no database) and the two `test_workbench_*` tests in
+`tests\test_matching_db.py`.
+
 ## What's stored
 
 `match_run` (each attempt; `is_current` marks the latest; tolerances used),
@@ -67,3 +122,8 @@ Saved in `backend\storage\fake_bc_changes.json`; `reset_local` deletes it. Every
 `variance` (expected, actual, amount, %, within tolerance, decision), `invoice_line.manual_po_line_id`
 (a person's choice), `audit_log` (`invoice.matched`, `variance.accept` / `variance.debit_note` /
 `variance.wait_for_receipt`, `invoice.po_line_picked`).
+
+B2 adds `item_unit_of_measure` (from BC), `invoice_line.charge_type`, `manual_allocation`
+(a person's receipt lines and quantities), `charge_assignment` (a charge's share per receipt
+line, basis, treatment), `match_run.tolerance_snapshot.notes` (unit conversions) and audit
+`match.receipts_chosen` / `match.charge_assigned`.

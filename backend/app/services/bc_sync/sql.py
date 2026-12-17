@@ -35,6 +35,11 @@ ON CONFLICT (company_id, erp_type) DO UPDATE SET
 RETURNING id
 """
 
+SET_LOCAL_CURRENCY = """
+UPDATE pay.erp_connection SET local_currency = :currency
+WHERE id = :connection_id AND local_currency IS DISTINCT FROM :currency
+"""
+
 GET_CONNECTION = """
 SELECT ec.id, ec.company_id, c.name AS company_name, ec.environment_name, ec.status,
        ec.last_success_at, ec.last_error, ec.last_webhook_at, ec.webhook_subscriptions,
@@ -174,6 +179,15 @@ DEACTIVATE_REPLACED_BANK_ACCOUNTS = """
 UPDATE pay.vendor_bank_account SET is_active = false
 WHERE vendor_id = :vendor_id AND erp_id = :erp_id AND id <> :keep_id AND is_active
 RETURNING account_last4
+"""
+
+UPSERT_ITEM_UNIT = """
+INSERT INTO pay.item_unit_of_measure (item_id, uom_code, qty_per_base, erp_modified_at, synced_at)
+VALUES (:item_id, :uom_code, :qty_per_base, :erp_modified_at, now())
+ON CONFLICT (item_id, uom_code) DO UPDATE SET
+    qty_per_base = EXCLUDED.qty_per_base,
+    erp_modified_at = EXCLUDED.erp_modified_at,
+    synced_at = now()
 """
 
 UPSERT_ITEM = """

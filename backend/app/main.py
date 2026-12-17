@@ -5,7 +5,16 @@ from collections.abc import Awaitable, Callable
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import approvals, bc, compliance, exceptions, health, invoices, platform
+from app.api import (
+    approvals,
+    bc,
+    compliance,
+    exceptions,
+    health,
+    invoices,
+    platform,
+    workbench,
+)
 from app.core.config import get_settings
 from app.core.context import new_request_id, request_id_var
 
@@ -43,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(exceptions.router)
     app.include_router(approvals.router)
     app.include_router(compliance.router)
+    app.include_router(workbench.router)
     return app
 
 

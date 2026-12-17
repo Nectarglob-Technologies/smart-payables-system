@@ -27,6 +27,8 @@ CONTRACT_FIELDS: dict[BcEntity, tuple[str, ...]] = {
     BcEntity.ITEMS: (
         "number", "displayName", "type", "baseUnitOfMeasure", "hsnSacCode", "gstGroupCode", "blocked",
     ),
+    # B2 (connector 1.2): units per item, for invoices billed in another unit than the PO
+    BcEntity.ITEM_UNITS_OF_MEASURE: ("itemNumber", "code", "qtyPerUnitOfMeasure"),
     BcEntity.PURCHASE_ORDERS: (
         "number", "vendorNumber", "vendorOrderNo", "orderDate", "status", "currencyCode",
         "amountExcludingTax",

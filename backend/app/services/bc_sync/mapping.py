@@ -252,6 +252,22 @@ def map_item(record: BcRecord) -> Mapped:
     }, []
 
 
+def map_item_unit(record: BcRecord) -> Mapped:
+    """B2: one unit of an item and how many base units it holds (MT = 1000 KG)."""
+    item_no, code = text(record.get("itemNumber")), text(record.get("code")).upper()
+    per_base = decimal(record.get("qtyPerUnitOfMeasure"))
+    if not item_no or not code:
+        return None, []
+    if per_base <= 0:
+        return None, [f"unit {code} of item {item_no} skipped: quantity per unit is {per_base}"]
+    return {
+        "item_no": item_no,
+        "uom_code": code,
+        "qty_per_base": per_base,
+        "erp_modified_at": bc_datetime(record.get("lastModifiedDateTime")),
+    }, []
+
+
 def map_purchase_order(record: BcRecord) -> Mapped:
     number = text(record.get("number"))
     order_date = bc_date(record.get("orderDate"))

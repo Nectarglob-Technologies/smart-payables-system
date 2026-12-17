@@ -237,10 +237,11 @@ def _duplicate_check(session: Session, company: CompanyContext, invoice: Any) ->
     if not found:
         return [checks.passed("duplicate", "No similar invoice from this vendor")]
     score, best = max(found, key=lambda pair: pair[0])
+    where = f" under vendor code {best.vendor_no} (same PAN)" if best.other_code else ""
     return [
         checks.failed(
             "duplicate",
-            f"Looks like a duplicate of {best.invoice_no} "
+            f"Looks like a duplicate of {best.invoice_no}{where} "
             f"({best.invoice_date:%d-%m-%Y}, Rs {best.grand_total}): {round(score * 100)}% likely",
             "duplicate",
             "high",

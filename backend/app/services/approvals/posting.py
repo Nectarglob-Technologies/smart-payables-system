@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.users import CompanyContext
-from app.integrations.bc.base import BcWriter
+from app.integrations.erp.base import ErpWriter
 from app.jobs import queue
 from app.services import audit
 from app.services.approvals import sql as q
@@ -116,7 +116,7 @@ def send(
     session: Session,
     company: CompanyContext,
     message_id: uuid.UUID,
-    writer: BcWriter,
+    writer: ErpWriter,
     *,
     final_attempt: bool,
 ) -> dict[str, Any]:

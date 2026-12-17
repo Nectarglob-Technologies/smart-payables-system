@@ -24,6 +24,25 @@ class Check:
 
 CHECKS: tuple[Check, ...] = (
     Check(
+        "local_currency_not_inr",
+        "warning",
+        "BC's local currency isn't INR",
+        "Order amounts without a currency are in BC's local currency; the app expects rupees.",
+        """SELECT 'LCY Code in BC is ' || ec.local_currency FROM pay.erp_connection ec
+           WHERE ec.company_id = :company_id AND ec.local_currency IS NOT NULL
+             AND ec.local_currency <> 'INR'""",
+    ),
+    Check(
+        "local_currency_unknown",
+        "info",
+        "BC's local currency couldn't be read",
+        "Order amounts without a currency are taken as INR. Connector 1.1.1 lets the app read "
+        "it (Company Information, General Ledger Setup).",
+        """SELECT 'not read yet: publish connector 1.1.1, then sync' FROM pay.erp_connection ec
+           WHERE ec.company_id = :company_id AND ec.local_currency IS NULL
+             AND ec.last_success_at IS NOT NULL""",
+    ),
+    Check(
         "no_company_gstin",
         "error",
         "No GSTIN of our own company",

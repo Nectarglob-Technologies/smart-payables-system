@@ -3,9 +3,15 @@
 For every invoice line:
 1. choose the PO line(s): the person's choice, else the same BC item, else HSN + a similar
    description (charge lines like freight: description or price); POs named on the invoice first
-2. take quantity from what is still billable: received in BC, minus already invoiced in BC,
-   minus what our other open invoices have claimed; oldest receipt first
-3. compare the price with the PO price (after PO discount) and apply the tolerance rule
+2. convert the invoice's unit to the PO's (B2: 1.2 MT at 60,000/MT = 1,200 KG at 60/KG)
+3. take quantity from what is still billable: received in BC, minus already invoiced in BC,
+   minus what our other open invoices have claimed; the receipts a person chose (B2), else
+   oldest receipt first
+4. compare the price with the PO price (after PO discount) and apply the tolerance rule
+
+A charge not on the PO (packing, freight) is accepted within the "charge" tolerance, else it
+goes to Purchase (B2). A charge assigned to receipt lines (e.g. a transporter's freight for
+another vendor's delivery) is settled by that assignment.
 
 Every line is matched against a goods receipt, services too (someone confirms the work in BC).
 """
@@ -17,16 +23,27 @@ from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
 from typing import Literal
 
+from app.services.matching.units import factor
+
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
 
-VarianceType = Literal["price", "quantity", "missing_receipt", "missing_po_line"]
+VarianceType = Literal["price", "quantity", "missing_receipt", "missing_po_line", "extra_charge"]
 EXCEPTION_FOR: dict[str, str] = {
     "price": "price_variance",
     "quantity": "quantity_variance",
     "missing_receipt": "missing_receipt",
     "missing_po_line": "missing_po",
+    "extra_charge": "missing_po",  # B2: a charge not on the PO goes to Purchase like a missing line
 }
+
+
+@dataclass(frozen=True)
+class ManualPick:
+    """A person's choice (B2): this much of the invoice line from this receipt line."""
+
+    receipt_id: uuid.UUID
+    qty: Decimal
 
 
 @dataclass(frozen=True)
@@ -41,6 +58,10 @@ class InvoiceLine:
     taxable: Decimal
     gst_rate: Decimal | None = None
     manual_po_line_id: uuid.UUID | None = None
+    uom: str | None = None  # B2: as printed on the invoice
+    charge_type: str | None = None  # B2: freight, packing, ... (charges.classify)
+    manual: tuple[ManualPick, ...] = ()  # B2: receipts a person chose
+    charge_assigned: bool = False  # B2: spread over receipt lines (charge_assignment)
 
     @property
     def quantity(self) -> Decimal:
@@ -77,6 +98,8 @@ class PoLine:
     qty_ordered: Decimal
     qty_received: Decimal  # in BC
     receipts: tuple[Receipt, ...] = ()
+    uom: str | None = None  # B2: the PO's unit
+    item_units: tuple[tuple[str, Decimal], ...] = ()  # B2: the item's units from BC
 
     @property
     def net_cost(self) -> Decimal:
@@ -93,6 +116,8 @@ class Tolerance:
     price_amount: Decimal
     qty_pct: Decimal = ZERO
     qty_amount: Decimal = ZERO
+    charge_pct: Decimal = ZERO  # B2: unplanned charge, % of the invoice's taxable value
+    charge_amount: Decimal = ZERO  # B2: ... and at most this much
 
 
 @dataclass(frozen=True)
@@ -126,6 +151,7 @@ class MatchResult:
     status: Literal["matched", "within_tolerance", "variance", "unmatched"]
     allocations: list[Allocation] = field(default_factory=list)
     variances: list[Variance] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # B2: e.g. units converted
 
 
 def match(
@@ -133,9 +159,16 @@ def match(
 ) -> MatchResult:
     result = MatchResult("matched")
     used: dict[uuid.UUID, Decimal] = {}  # receipt id -> qty taken by earlier lines of this invoice
+    invoice_taxable = sum((line.taxable for line in lines), ZERO)
 
-    for line in lines:
-        candidates, method, confidence = _candidates(line, po_lines, referenced_pos)
+    for original in lines:
+        if original.charge_assigned:
+            continue  # spread over receipt lines by a person: settled
+        candidates, method, confidence = _candidates(original, po_lines, referenced_pos)
+        line = _in_po_units(original, candidates[0], result) if candidates else original
+        if not candidates and line.charge_type:
+            result.variances.append(_unplanned_charge(line, invoice_taxable, tolerance))
+            continue
         if not candidates:
             where = "the POs on the invoice" if referenced_pos else "this vendor's open POs"
             result.variances.append(
@@ -157,12 +190,17 @@ def match(
 
         wanted = line.quantity
         taken = ZERO
-        for po in candidates:
-            for receipt in sorted(po.receipts, key=lambda r: (r.receipt_date, r.receipt_no)):
+        by_id = {r.id: (po, r) for po in po_lines for r in po.receipts}
+        picks = [p for p in line.manual if p.receipt_id in by_id]
+        if picks:  # B2: the receipts a person chose, and how much from each
+            chosen = []
+            for pick in picks:
+                po, receipt = by_id[pick.receipt_id]
                 free = receipt.available - used.get(receipt.id, ZERO)
-                if free <= 0 or taken >= wanted:
+                qty = min(free, pick.qty, wanted - taken)
+                chosen.append(po)
+                if qty <= 0:
                     continue
-                qty = min(free, wanted - taken)
                 used[receipt.id] = used.get(receipt.id, ZERO) + qty
                 taken += qty
                 result.allocations.append(
@@ -172,12 +210,33 @@ def match(
                         receipt.id,
                         qty,
                         _money(qty * line.price),
-                        method,
-                        confidence,
-                    )
+                        "manual",
+                        Decimal(1),
+                    )  # fmt: skip
                 )
-            if taken >= wanted:
-                break
+            candidates = list(dict.fromkeys(chosen)) or candidates
+        else:
+            for po in candidates:
+                for receipt in sorted(po.receipts, key=lambda r: (r.receipt_date, r.receipt_no)):
+                    free = receipt.available - used.get(receipt.id, ZERO)
+                    if free <= 0 or taken >= wanted:
+                        continue
+                    qty = min(free, wanted - taken)
+                    used[receipt.id] = used.get(receipt.id, ZERO) + qty
+                    taken += qty
+                    result.allocations.append(
+                        Allocation(
+                            line.id,
+                            po.id,
+                            receipt.id,
+                            qty,
+                            _money(qty * line.price),
+                            method,
+                            confidence,
+                        )
+                    )
+                if taken >= wanted:
+                    break
 
         best = candidates[0]
         short = wanted - taken
@@ -196,6 +255,57 @@ def match(
     elif result.variances:
         result.status = "within_tolerance"
     return result
+
+
+def _in_po_units(line: InvoiceLine, po: PoLine, result: MatchResult) -> InvoiceLine:
+    """The invoice line in the PO's unit (B2): 1.2 MT at 60,000 -> 1,200 KG at 60.
+
+    Unknown or unconvertible units are left as they are (a quantity or price difference
+    then shows the problem).
+    """
+    f = factor(line.uom, po.uom, dict(po.item_units))
+    if f is None:
+        result.notes.append(
+            f"Line {line.line_no}: billed in {line.uom}, ordered in {po.uom}: no conversion known"
+        )
+        return line
+    if f == 1:
+        return line
+    qty = (line.quantity * f).quantize(Decimal("0.001"))
+    price = (line.price / f).quantize(Decimal("0.0001"))
+    result.notes.append(
+        f"Line {line.line_no}: {_q(line.quantity)} {line.uom} = {_q(qty)} {po.uom} "
+        f"(rate {_q(line.price)} per {line.uom} = {_q(price)} per {po.uom})"
+    )
+    return InvoiceLine(
+        line.id, line.line_no, line.description, line.item_id, line.hsn, qty, price,
+        line.taxable, line.gst_rate, line.manual_po_line_id, po.uom, line.charge_type,
+        line.manual, line.charge_assigned,  # a person's picks are in the PO's unit already
+    )  # fmt: skip
+
+
+def _unplanned_charge(
+    line: InvoiceLine, invoice_taxable: Decimal, tolerance: Tolerance
+) -> Variance:
+    """A charge not on the PO (B2): fine within the charge tolerance, else Purchase decides."""
+    pct = (line.taxable / invoice_taxable * 100).quantize(CENT) if invoice_taxable else Decimal(100)
+    within = pct <= tolerance.charge_pct and line.taxable <= tolerance.charge_amount
+    word = "within" if within else "over"
+    return Variance(
+        line.id,
+        line.line_no,
+        "extra_charge",
+        ZERO,
+        line.taxable,
+        line.taxable,
+        pct,
+        within,
+        f"Line {line.line_no} ({line.description}): {line.charge_type} charge of Rs "
+        f"{_money(line.taxable)} not on the PO ({pct}% of the invoice), {word} the charge "
+        f"tolerance ({_q(tolerance.charge_pct)}% / Rs {_q(tolerance.charge_amount)})",
+        None,
+        line.gst_rate,
+    )
 
 
 # ------------------------------------------------------------------ choosing PO lines

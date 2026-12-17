@@ -77,6 +77,13 @@ class HttpBcClient:
             url = body.get("@odata.nextLink")
             params = None  # the next link already carries the filter
 
+    def local_currency(self) -> str | None:
+        """BC's local currency code (standard API v2.0 companyInformation.currencyCode)."""
+        url = f"{self._root}/api/v2.0/companies({self.company_id()})/companyInformation"
+        values = self._get(url, None).get("value", [])
+        code = str(values[0].get("currencyCode") or "") if values else ""
+        return code or None
+
     # ------------------------------------------------------------------ helpers
 
     def company_id(self) -> str:

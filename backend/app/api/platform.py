@@ -100,6 +100,28 @@ def schedules(session: SessionDep, user: UserDep) -> list[ScheduleOut]:
     return [ScheduleOut.model_validate(r, from_attributes=True) for r in rows]
 
 
+@router.post("/jobs/schedules/{name}/run", response_model=Queued)
+def run_schedule_now(name: str, session: SessionDep, user: AdminDep) -> Queued:
+    """Runs a scheduled job now (A9), e.g. msme-check, exceptions-escalate, bc-webhooks."""
+    row = session.execute(text(q.GET_SCHEDULE), {"name": name}).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"No schedule {name!r}: see /jobs/schedules")
+    job_id = queue.enqueue(
+        session,
+        row.job_type,
+        dict(row.payload or {}),
+        company_id=user.company.company_id,
+        created_by=user.id,
+        dedupe_key=f"run-now:{name}",
+    )
+    audit.record(session, audit.actor_for(user), "job.run_now", "job_schedule", None,
+                 after={"schedule": name})  # fmt: skip
+    session.commit()
+    if job_id is None:
+        return Queued(job_id=None, message=f"{name} is already waiting or running")
+    return Queued(job_id=job_id, message=f"{name} queued: the worker picks it up within seconds")
+
+
 @router.post("/jobs/{job_id}/retry", response_model=Queued)
 def retry_job(job_id: uuid.UUID, session: SessionDep, user: AdminDep) -> Queued:
     if not queue.retry_failed(session, job_id):

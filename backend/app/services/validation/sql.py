@@ -59,9 +59,14 @@ VALUES (:run_id, :invoice_id, :line_id, :check_code, :outcome, :severity, :messa
 # Earlier invoices of the same vendor that this one could repeat (not ones already
 # decided "not a duplicate" with this invoice).
 DUPLICATE_POOL = """
-SELECT i.id, i.invoice_no, i.invoice_date, i.grand_total
+SELECT i.id, i.invoice_no, i.invoice_date, i.grand_total, v.erp_no AS vendor_no,
+       (i.vendor_id <> :vendor_id) AS other_code
 FROM pay.invoice i
-WHERE i.company_id = :company_id AND i.vendor_id = :vendor_id AND i.id <> :invoice_id
+JOIN pay.vendor v ON v.id = i.vendor_id
+WHERE i.company_id = :company_id AND i.id <> :invoice_id
+  -- A9: the same vendor, or another vendor code with the same PAN (client: several codes
+  -- per PAN), so an invoice can't be booked once under each code
+  AND (i.vendor_id = :vendor_id OR v.pan = (SELECT pan FROM pay.vendor WHERE id = :vendor_id))
   AND i.document_type = :document_type
   AND i.status NOT IN ('draft', 'rejected', 'duplicate', 'cancelled')
   AND i.created_at < :created_at

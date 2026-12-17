@@ -18,6 +18,7 @@ import {
   TableHeaderCell,
   TableRow,
 } from "@fluentui/react-components";
+import Workbench from "./Workbench";
 import { ApiError, deleteJson, formatDateTime, formatMoney, getBlob, getJson, hasRole, Me, openFile, postJson } from "./api";
 
 interface FieldInfo {
@@ -252,6 +253,7 @@ const VARIANCE_LABEL: Record<string, string> = {
   quantity: "Quantity",
   missing_receipt: "Not received",
   missing_po_line: "Not on PO",
+  extra_charge: "Extra charge",
 };
 
 function MatchingPanel(props: { detail: Detail; canPick: boolean; onPick: (lineNo: number, poLineId: string | null) => void }) {
@@ -639,6 +641,9 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
               action(postJson(`/api/v1/invoices/${invoiceId}/lines/${lineNo}/po-line`, { po_line_id: poLineId }))
             }
           />
+          {["validating", "exception", "pending_approval"].includes(detail.status) && (
+            <Workbench invoiceId={invoiceId} me={me} onChanged={load} />
+          )}
           {detail.can_edit && detail.checks.map((c, i) => (
             <MessageBar key={i} intent={c.level === "error" ? "error" : c.level === "warning" ? "warning" : "info"}>
               <MessageBarBody>{c.message}</MessageBarBody>

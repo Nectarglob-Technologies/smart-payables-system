@@ -22,6 +22,14 @@ CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 
 
+REASONS = {
+    "price": "price difference",
+    "quantity": "quantity",
+    "missing_po_line": "lines not ordered",
+    "extra_charge": "charges not accepted",
+}
+
+
 def financial_year(on: date) -> str:
     """Indian financial year label: 7 Dec 2026 -> '26-27'; 15 Mar 2027 -> '26-27'."""
     start = on.year if on.month >= 4 else on.year - 1
@@ -60,6 +68,13 @@ def line_from_variance(v: Any) -> dict[str, Any]:
             f"PO rate {_n(v.expected_value)}",
             "qty": qty,
             "unit_price": per_unit,
+        }
+    if v.variance_type in ("missing_po_line", "extra_charge"):  # B2: a line not paid at all
+        word = "Charge" if v.variance_type == "extra_charge" else "Line"
+        return {
+            "description": f"{word} not ordered, not accepted: {v.description}",
+            "qty": v.qty,
+            "unit_price": v.unit_price,
         }
     extra = (
         (Decimal(v.actual_value) - Decimal(v.expected_value or 0))
@@ -112,9 +127,7 @@ def create_for_invoice(
         k: sum((line[k] for line in lines), ZERO)
         for k in ("taxable", "cgst", "sgst", "igst", "total")
     }
-    reasons = sorted(
-        {"price difference" if v.variance_type == "price" else "quantity" for v in variances}
-    )
+    reasons = sorted({REASONS.get(v.variance_type, "quantity") for v in variances})
     debit_note_id = session.execute(
         text(q.INSERT_DEBIT_NOTE),
         {

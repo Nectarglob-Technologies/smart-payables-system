@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     db_owner_user: str = "pay_owner"
     db_owner_password: SecretStr = SecretStr("")
 
+    # A9: which ERP the payables post to (only Business Central so far; see integrations/erp)
+    erp_type: Literal["business_central"] = "business_central"
+
     storage_backend: Literal["local"] = "local"
     storage_local_root: Path = Path("storage")
 

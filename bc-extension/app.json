@@ -2,7 +2,7 @@
   "id": "626e57b0-f68f-4619-ac9f-d0d7fcf03148",
   "name": "Smart Payables Connector",
   "publisher": "Smart Payables",
-  "version": "1.1.0.0",
+  "version": "1.2.0.0",
   "brief": "Read-only APIs that let Smart Payables read vendors, items, purchase orders, receipts and invoice payments.",
   "description": "Publishes read-only API pages for the Smart Payables backend and adds MSME and e-invoicing fields to the vendor card. Contains no business logic; the APIs never change data.",
   "privacyStatement": "",

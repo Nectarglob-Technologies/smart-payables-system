@@ -82,7 +82,9 @@ bank change); problems become exceptions on the Exceptions tab for the right tea
 
 See `docs\matching.md`. Validated invoices are matched to PO lines and goods receipts;
 price and quantity differences go to purchase and stores. `scripts\fake_bc.ps1 receive`
-pretends goods arrived in BC.
+pretends goods arrived in BC. B2 adds unit conversion (MT ↔ KG), charges (freight not on the
+PO, a transporter's freight spread over receipts) and the **Resolve the differences**
+workbench on the invoice screen (needs BC connector 1.2.0.0 for item units).
 
 ## Approvals, debit notes, posting
 
@@ -103,6 +105,13 @@ or the invoice model as a second opinion), checks the e-invoice QR signature, fi
 by GSTIN, PAN or name, and caps Azure pages per day. `scripts\ai_pilot.ps1` measures reading
 accuracy on your own invoices; `scripts\ai_replay.ps1` re-reads saved answers for free.
 See [docs/ai_extraction.md](docs/ai_extraction.md).
+
+## Demo, API and safety net (A9)
+
+[docs/walkthrough.md](docs/walkthrough.md) is a 30-minute click-by-click demo on the fake data;
+[docs/api.md](docs/api.md) lists the API endpoint behind every action in the app.
+`scripts\test.ps1 -Integration` includes an end-to-end test (upload to payment): run it after
+every change.
 
 ## ITC, MSME, escalation
 

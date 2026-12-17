@@ -39,6 +39,12 @@ class StepResult:
     records_written: int = 0
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    # A9: records left out on purpose (comment lines, text-only receipt lines): not a problem,
+    # but counted, so "read" minus "written" always adds up
+    ignored: dict[str, int] = field(default_factory=dict)
+
+    def ignore(self, reason: str) -> None:
+        self.ignored[reason] = self.ignored.get(reason, 0) + 1
 
 
 @dataclass
@@ -80,6 +86,7 @@ class BcSync:
         self.connection = connection
         self.bank_hash_key = bank_hash_key
         self._commit_enabled = commit  # tests pass False and roll everything back
+        self.local_currency = "INR"  # A9: BC's local currency, read in the first step
 
     # (step name in sync_run, handler) in dependency order: vendors before their orders, etc.
     def _steps(self) -> list[tuple[str, Callable[[StepResult, SyncMode], None]]]:
@@ -128,6 +135,7 @@ class BcSync:
     # ------------------------------------------------------------------ steps
 
     def _sync_company_gst_registrations(self, result: StepResult, mode: SyncMode) -> None:
+        self._read_local_currency()
         for record in self._fetch(BcEntity.COMPANY_GST_REGISTRATIONS, mode, result):
             row, warnings = mapping.map_company_gst_registration(record)
             result.warnings += warnings
@@ -193,6 +201,32 @@ class BcSync:
                 continue
             self._exec(q.UPSERT_ITEM, company_id=self.connection.company_id, **row)
             result.records_written += 1
+        self._sync_item_units(result, mode)
+
+    def _sync_item_units(self, result: StepResult, mode: SyncMode) -> None:
+        """B2: the units each item is bought in (connector 1.2). Older connectors: a warning."""
+        try:
+            records = self._fetch(BcEntity.ITEM_UNITS_OF_MEASURE, mode, result)
+        except Exception as exc:
+            if "404" in str(exc):
+                result.warnings.append(
+                    "itemUnitsOfMeasure: not available from BC yet (connector 1.2 adds it): "
+                    "invoices in another unit than the PO aren't converted"
+                )
+                return
+            raise
+        items = self._ids(q.ITEM_IDS)
+        for record in records:
+            row, warnings = mapping.map_item_unit(record)
+            result.warnings += warnings
+            if row is None:
+                continue
+            item_id = items.get(row.pop("item_no"))
+            if item_id is None:
+                result.ignore("units of unknown items")
+                continue
+            self._exec(q.UPSERT_ITEM_UNIT, item_id=item_id, **row)
+            result.records_written += 1
 
     def _sync_purchase_orders(self, result: StepResult, mode: SyncMode) -> None:
         vendors = self._ids(q.VENDOR_IDS)
@@ -202,6 +236,8 @@ class BcSync:
             result.warnings += warnings
             if row is None:
                 continue
+            if not mapping.text(record.get("currencyCode")):  # blank in BC = local currency
+                row["currency"] = self.local_currency
             seen.append(row["erp_id"])
             vendor_no = row.pop("vendor_no")
             vendor_id = vendors.get(vendor_no)
@@ -222,6 +258,8 @@ class BcSync:
             row, warnings = mapping.map_purchase_order_line(record)
             result.warnings += warnings
             if row is None:
+                if not warnings:
+                    result.ignore("comment/text order lines")
                 continue
             po_no, item_no = row.pop("po_no"), row.pop("item_no")
             order_id = orders.get(po_no)
@@ -316,6 +354,8 @@ class BcSync:
             row, warnings = mapping.map_purchase_receipt_line(record)
             result.warnings += warnings
             if row is None:
+                if not warnings:
+                    result.ignore("text-only receipt lines (no quantity)")
                 continue
             receipt_no, po_no, po_line_no, item_no = (
                 row.pop("receipt_no"),
@@ -335,6 +375,22 @@ class BcSync:
                 **row,
             )
             result.records_written += 1
+
+    def _read_local_currency(self) -> None:
+        """BC's local currency (General Ledger Setup -> LCY Code), kept on the connection.
+
+        Order amounts with a blank currency in BC are in this currency. The quality report
+        warns when it isn't INR (a test company copied from another country's demo data).
+        """
+        read = getattr(self.client, "local_currency", None)
+        try:
+            code = read() if read else None
+        except Exception:  # not allowed or not available: keep assuming INR
+            code = None
+        if code:
+            self.local_currency = str(code).upper()[:3]
+            self._exec(q.SET_LOCAL_CURRENCY, connection_id=self.connection.id,
+                       currency=self.local_currency)  # fmt: skip
 
     # ------------------------------------------------------------------ fetching and cursors
 
@@ -378,7 +434,10 @@ class BcSync:
         return self.session.execute(text(statement), params).scalar()
 
     def _finish_run(self, run_id: uuid.UUID, result: StepResult) -> None:
-        details = result.error or "\n".join(result.warnings[:MAX_WARNINGS_STORED]) or None
+        ignored = [f"ignored: {count} {reason}" for reason, count in result.ignored.items()]
+        details = (
+            result.error or "\n".join([*result.warnings[:MAX_WARNINGS_STORED], *ignored]) or None
+        )
         if result.warnings[MAX_WARNINGS_STORED:]:
             details = f"{details}\n… and {len(result.warnings) - MAX_WARNINGS_STORED} more"
         self._exec(

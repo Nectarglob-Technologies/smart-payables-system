@@ -122,6 +122,18 @@ MSME: H (SPI/2291, Shree Packaging, micro, 30 days from the receipt) and D (Brig
 "MSME payment due" exception for Meera. `scripts\fake_bc.ps1 pay SPI/2291`, then a sync:
 paid, the exception closes.
 
+## Workbench (B2): try it on the screen
+
+| Try | How | Expect |
+|---|---|---|
+| Per-line decision | F → Resolve the differences → Price: "Pay the PO rate" → Save (as Anita or Kavita) | price_variance closes; debit note Rs 590 at approval |
+| Wrong team | Same, as Ravi (stores) | "this difference belongs to the purchase team" |
+| Extra charge | Open A (or any matched invoice in review), add a line "Loading charges", SAC 996719, Rs 3,000; submit | `Extra charge` difference (over 2% / Rs 1,000) → purchase decides pay / don't pay |
+| Small charge | Same with Rs 500 | Accepted automatically (within the charge tolerance) |
+| Transporter freight | Add "Freight charges" Rs 5,000 → Spread as a charge → Find `GRN-501` → tick both lines → By value | Rs 2,142.86 + Rs 2,857.14 on GRN-501's rod and plates; the line is no longer matched |
+| Choose receipts | A, line 1 → Choose receipts… → 400 from GRN-502, 600 from GRN-501 | Matched again, "manual" |
+| Tonnes vs kg | Change A line 1 to qty 1, unit MT, rate 60,000 | Note "1 MT = 1000 KG (rate 60000 per MT = 60 per KG)"; matched |
+
 ## Changing the data in tests
 
 ```python

@@ -58,6 +58,12 @@
             "out_toleranceAmount": "0"
           },
           {
+            "_id": "r5",
+            "in_varianceType": "\"charge\"",
+            "out_tolerancePct": "2",
+            "out_toleranceAmount": "1000"
+          },
+          {
             "_id": "r4",
             "in_varianceType": "",
             "out_tolerancePct": "0",

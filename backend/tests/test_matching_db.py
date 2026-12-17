@@ -246,3 +246,124 @@ def test_person_picks_the_po_line(
         .all()
     )
     assert set(methods) == {"manual"}
+
+
+# ------------------------------------------------------------------ B2: workbench
+
+
+def _add_line(
+    session: Session, invoice_id: uuid.UUID, no: int, text_: str, sac: str, amount: int
+) -> None:
+    """A service line added to a read invoice (header totals left alone)."""
+    session.execute(
+        text(
+            "INSERT INTO pay.invoice_line (invoice_id, line_no, description, hsn_sac_code, qty, "
+            "unit_price, taxable_amount, gst_rate, line_total) "
+            "VALUES (:i, :n, :d, :s, 1, :a, :a, 18, :t)"
+        ),
+        {
+            "i": invoice_id,
+            "n": no,
+            "d": text_,
+            "s": sac,
+            "a": amount,
+            "t": amount * Decimal("1.18"),
+        },
+    )
+
+
+def _statuses(session: Session, invoice_id: uuid.UUID) -> dict[str, str]:
+    rows = session.execute(
+        text("SELECT exception_type, status FROM pay.invoice_exception WHERE invoice_id = :i"),
+        {"i": invoice_id},
+    ).all()
+    return {r[0]: r[1] for r in rows}
+
+
+def test_workbench_decisions_and_unordered_charge(
+    session: Session, storage: LocalFolderStorage, setup: Setup
+) -> None:
+    from app.services.approvals import debit_notes
+    from app.services.approvals import sql as aq
+    from app.services.matching import workbench
+
+    invoice_id = _ready(session, storage, setup, "F")  # bolts billed 0.50 above the PO rate
+    _add_line(session, invoice_id, 9, "Loading and unloading charges", "996719", 3000)
+    matching.match_invoice(session, setup.company, invoice_id)
+    view = workbench.view(session, setup.company, invoice_id)
+    diffs = {d["variance_type"]: d for line in view["lines"] for d in line["differences"]}
+    assert set(diffs) == {"price", "extra_charge"}
+    assert [a["action"] for a in diffs["extra_charge"]["actions"]] == ["accept", "debit_note"]
+    assert view["lines"][1]["charge_type"] == "loading"
+    assert view["totals"]["undecided"] == Decimal("3500.00")
+    assert _statuses(session, invoice_id)["missing_po"] == "open"
+
+    ravi = _user(session, setup.company, "ravi@example.com")  # stores: not their difference
+    with pytest.raises(workbench.WorkbenchError) as denied:
+        workbench.decide(
+            session, ravi, invoice_id, [{"variance_id": diffs["price"]["id"], "action": "accept"}]
+        )
+    assert denied.value.status_code == 403
+    with pytest.raises(workbench.WorkbenchError):  # holding isn't an option for a price
+        workbench.decide(
+            session,
+            _user(session, setup.company, "kavita@example.com"),
+            invoice_id,
+            [{"variance_id": diffs["price"]["id"], "action": "wait_for_receipt"}],
+        )
+
+    result = workbench.decide(
+        session,
+        _user(session, setup.company, "kavita@example.com"),
+        invoice_id,
+        [{"variance_id": d["id"], "action": "debit_note"} for d in diffs.values()],
+    )
+    assert sorted(result["closed"]) == ["missing_po", "price_variance"]
+    view = workbench.view(session, setup.company, invoice_id)
+    assert view["totals"]["debit_note"] == Decimal("3500.00")
+    assert view["totals"]["to_pay"] == view["totals"]["billed"] - Decimal("3500.00")
+    lines = [
+        debit_notes.line_from_variance(r)
+        for r in session.execute(text(aq.NEW_DEBIT_NOTE_VARIANCES), {"invoice_id": invoice_id})
+    ]
+    assert any(line["description"].startswith("Charge not ordered") for line in lines)
+
+
+def test_workbench_receipts_and_transport_charge(
+    session: Session, storage: LocalFolderStorage, setup: Setup
+) -> None:
+    from app.services.matching import workbench
+
+    kavita = _user(session, setup.company, "kavita@example.com")
+    invoice_id = _ready(session, storage, setup, "A")  # rod from GRN-501 + GRN-502
+    view = workbench.view(session, setup.company, invoice_id)
+    rod = {r["receipt_no"]: r for r in view["lines"][0]["receipts"] if r["po_no"] == "PO-1001"}
+    assert rod["GRN-501"]["available"] == Decimal("600")
+    workbench.set_receipts(
+        session,
+        kavita,
+        invoice_id,
+        1,
+        [{"receipt_line_id": rod["GRN-502"]["id"], "qty": "400"},
+         {"receipt_line_id": rod["GRN-501"]["id"], "qty": "600"}],
+    )  # fmt: skip
+    matching.match_invoice(session, setup.company, invoice_id)
+    view = workbench.view(session, setup.company, invoice_id)
+    assert {m["method"] for m in view["lines"][0]["matched"]} == {"manual"}
+    assert view["lines"][0]["receipts"][0]["picked"] is not None
+
+    # The transporter's freight spread over Apex's receipt GRN-501 by value
+    _add_line(session, invoice_id, 3, "Freight charges Pune", "996511", 5000)
+    found = workbench.charge_receipts(session, setup.company, "GRN-501")
+    assert {r["receipt_no"] for r in found} == {"GRN-501"}
+    shares = workbench.assign_charge(
+        session, kavita, invoice_id, 3, [str(r["id"]) for r in found], "value"
+    )
+    assert sum(s["amount"] for s in shares) == Decimal("5000.00")
+    matching.match_invoice(session, setup.company, invoice_id)
+    view = workbench.view(session, setup.company, invoice_id)
+    freight = view["lines"][2]
+    assert freight["matched"] == [] and freight["differences"] == []
+    assert len(freight["charge_assignments"]) == 2
+    with pytest.raises(workbench.WorkbenchError):  # an item line isn't a charge
+        workbench.assign_charge(session, kavita, invoice_id, 1, [str(found[0]["id"])])

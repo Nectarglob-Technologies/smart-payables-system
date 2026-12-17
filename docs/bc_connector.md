@@ -17,6 +17,16 @@ It contains no business logic and never changes data. Customers will install thi
 | `purchaseReceiptLines` | Purch. Rcpt. Line | 50127 |
 | `postedPurchaseInvoices` (1.1) | Vendor Ledger Entry (invoices) | 50128 |
 | `openPurchaseInvoices` (1.1) | Vendor Ledger Entry (open invoices) | 50129 |
+| `itemUnitsOfMeasure` (1.2) | Item Unit of Measure | 50130 |
+
+Version 1.2.0.0 (B2) adds the item units page (MT = 1000 KG, BOX = 100 PCS) so invoices in
+another unit than the PO can be converted, and read access to **Item Unit of Measure**. With
+an older connector the sync logs a warning and skips it; common units (KG/MT, PCS/DOZEN) still
+convert.
+
+Version 1.1.1 (A9) only widens the permission set: read access to **Company Information** and
+**General Ledger Setup**, so the sync can read BC's local currency (LCY Code) through the
+standard API `companyInformation`. The quality report warns when it isn't INR.
 
 Version 1.1 (B0) also adds a group **"MSME and e-invoicing (Smart Payables)"** to the vendor
 card (table extension 50120 on Vendor), the location and global dimensions on order and receipt

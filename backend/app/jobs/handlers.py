@@ -16,7 +16,8 @@ from app.ai import einvoice_qr
 from app.ai.factory import get_extractor
 from app.core.config import Settings
 from app.core.users import CompanyContext
-from app.integrations.bc.factory import get_bc_client, get_bc_writer
+from app.integrations.bc.factory import get_bc_client
+from app.integrations.erp.factory import get_erp_writer
 from app.integrations.gsp.factory import get_gst_portal, get_gstr2b_source
 from app.integrations.storage.factory import get_storage
 from app.jobs import queue
@@ -165,7 +166,7 @@ def outbox_send(ctx: JobContext) -> dict[str, Any]:
         ctx.session,
         ctx.company,
         uuid.UUID(str(ctx.job.payload["message_id"])),
-        get_bc_writer(ctx.settings),
+        get_erp_writer(ctx.settings),
         final_attempt=ctx.job.attempts >= ctx.job.max_attempts,
     )
 

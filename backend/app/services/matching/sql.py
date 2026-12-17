@@ -36,6 +36,30 @@ JOIN pay.goods_receipt r ON r.id = g.goods_receipt_id
 WHERE g.purchase_order_line_id = ANY(CAST(:po_line_ids AS uuid[]))
 """
 
+# B2: a person's receipt choices, charges spread over receipts, the items' units
+MANUAL_PICKS = """
+SELECT m.invoice_line_id, m.goods_receipt_line_id, m.qty
+FROM pay.manual_allocation m JOIN pay.invoice_line il ON il.id = m.invoice_line_id
+WHERE il.invoice_id = :invoice_id
+ORDER BY m.created_at
+"""
+
+ASSIGNED_CHARGE_LINES = """
+SELECT DISTINCT c.invoice_line_id
+FROM pay.charge_assignment c JOIN pay.invoice_line il ON il.id = c.invoice_line_id
+WHERE il.invoice_id = :invoice_id
+"""
+
+ITEM_UNITS = """
+SELECT item_id, uom_code, qty_per_base FROM pay.item_unit_of_measure
+WHERE item_id = ANY(CAST(:item_ids AS uuid[]))
+"""
+
+SET_CHARGE_TYPE = """
+UPDATE pay.invoice_line SET charge_type = :charge_type
+WHERE id = :line_id AND charge_type IS DISTINCT FROM :charge_type
+"""
+
 RETIRE_RUNS = (
     "UPDATE pay.match_run SET is_current = false WHERE invoice_id = :invoice_id AND is_current"
 )
@@ -147,4 +171,96 @@ JOIN pay.invoice i ON i.id = m.invoice_id
 WHERE i.company_id = :company_id
   AND i.status IN ('validating', 'exception', 'pending_approval', 'approved', 'posting')
 GROUP BY a.purchase_order_line_id
+"""
+
+# ------------------------------------------------------------------ workbench (B2)
+
+CLAIMED_ELSEWHERE = """
+       COALESCE((
+           SELECT sum(a.qty_allocated)
+           FROM pay.match_allocation a
+           JOIN pay.match_run m ON m.id = a.match_run_id AND m.is_current
+           JOIN pay.invoice i ON i.id = m.invoice_id
+           WHERE a.goods_receipt_line_id = g.id AND i.id <> :invoice_id
+             AND i.status IN ('validating', 'exception', 'pending_approval', 'approved', 'posting')
+       ), 0)"""
+
+# Every receipt line of the vendor's open POs, with what's still open
+VENDOR_RECEIPT_LINES = """
+SELECT g.id, r.receipt_no, r.receipt_date, r.vendor_shipment_no, po.po_no,
+       pl.erp_line_no AS po_line_no, g.item_id, g.description, g.uom, g.qty_received,
+       g.qty_invoiced AS qty_invoiced_in_bc, {claimed} AS claimed_elsewhere,
+       GREATEST(g.qty_not_invoiced - {claimed}, 0) AS available,
+       pl.unit_cost, pl.uom AS po_uom
+FROM pay.goods_receipt_line g
+JOIN pay.goods_receipt r ON r.id = g.goods_receipt_id
+JOIN pay.purchase_order_line pl ON pl.id = g.purchase_order_line_id
+JOIN pay.purchase_order po ON po.id = pl.purchase_order_id
+WHERE po.company_id = :company_id AND po.vendor_id = :vendor_id
+  AND po.status NOT IN ('cancelled', 'closed')
+ORDER BY r.receipt_date, r.receipt_no, g.erp_line_no
+""".replace("{claimed}", CLAIMED_ELSEWHERE)
+
+CHARGE_ASSIGNMENTS = """
+SELECT c.invoice_line_id, c.goods_receipt_line_id, c.amount, c.basis, c.treatment,
+       r.receipt_no, r.vendor_shipment_no, v.erp_no AS vendor_no, g.description
+FROM pay.charge_assignment c
+JOIN pay.invoice_line il ON il.id = c.invoice_line_id
+JOIN pay.goods_receipt_line g ON g.id = c.goods_receipt_line_id
+JOIN pay.goods_receipt r ON r.id = g.goods_receipt_id
+JOIN pay.vendor v ON v.id = r.vendor_id
+WHERE il.invoice_id = :invoice_id
+ORDER BY r.receipt_no, g.erp_line_no
+"""
+
+# Receipt lines of any vendor, for spreading a charge (e.g. a transporter's freight)
+SEARCH_RECEIPT_LINES = """
+SELECT g.id, r.receipt_no, r.receipt_date, r.vendor_shipment_no, v.erp_no AS vendor_no,
+       v.name AS vendor_name, po.po_no, g.description, g.uom, g.qty_received,
+       CAST(g.qty_received * COALESCE(g.unit_cost, pl.unit_cost, 0) AS numeric(18,2)) AS value
+FROM pay.goods_receipt_line g
+JOIN pay.goods_receipt r ON r.id = g.goods_receipt_id
+JOIN pay.vendor v ON v.id = r.vendor_id
+LEFT JOIN pay.purchase_order_line pl ON pl.id = g.purchase_order_line_id
+LEFT JOIN pay.purchase_order po ON po.id = pl.purchase_order_id
+WHERE r.company_id = :company_id
+  AND (r.receipt_no ILIKE :search OR r.vendor_shipment_no ILIKE :search OR po.po_no ILIKE :search
+       OR v.name ILIKE :search OR v.erp_no ILIKE :search OR g.description ILIKE :search)
+ORDER BY r.receipt_date DESC, r.receipt_no, g.erp_line_no
+LIMIT :limit
+"""
+
+RECEIPT_LINES_BY_ID = """
+SELECT g.id, g.qty_received, COALESCE(g.unit_cost, pl.unit_cost, 0) AS unit_cost
+FROM pay.goods_receipt_line g
+LEFT JOIN pay.purchase_order_line pl ON pl.id = g.purchase_order_line_id
+WHERE g.id = ANY(CAST(:ids AS uuid[]))
+"""
+
+LINE_BY_NO = "SELECT * FROM pay.invoice_line WHERE invoice_id = :invoice_id AND line_no = :line_no"
+
+SET_ONE_RESOLUTION = """
+UPDATE pay.variance SET resolution = :resolution, resolved_by = :user_id, resolved_at = now()
+WHERE id = :variance_id AND NOT within_tolerance
+"""
+
+UNDECIDED_OF_TYPES = """
+SELECT resolution FROM pay.variance
+WHERE match_run_id = :run_id AND variance_type = ANY(CAST(:types AS text[]))
+  AND NOT within_tolerance
+"""
+
+CLEAR_MANUAL_PICKS = "DELETE FROM pay.manual_allocation WHERE invoice_line_id = :line_id"
+
+INSERT_MANUAL_PICK = """
+INSERT INTO pay.manual_allocation (invoice_line_id, goods_receipt_line_id, qty, created_by)
+VALUES (:line_id, :receipt_line_id, :qty, :user_id)
+"""
+
+CLEAR_CHARGE_ASSIGNMENT = "DELETE FROM pay.charge_assignment WHERE invoice_line_id = :line_id"
+
+INSERT_CHARGE_ASSIGNMENT = """
+INSERT INTO pay.charge_assignment
+    (invoice_line_id, goods_receipt_line_id, amount, basis, treatment, created_by)
+VALUES (:line_id, :receipt_line_id, :amount, :basis, :treatment, :user_id)
 """

@@ -149,6 +149,8 @@ def sync(full: bool) -> int:
         )
         for warning in step.warnings:
             print(f"      ! {warning}")
+        for reason, count in step.ignored.items():
+            print(f"      - ignored on purpose: {count} {reason}")
         if step.error:
             print(f"      ERROR {step.error}")
     print("OK" if summary.ok else "FAILED: see the error above")

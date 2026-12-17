@@ -6,9 +6,15 @@ plain dicts in the API's JSON shape (camelCase); every record has "id" (BC Syste
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
+
+# A9: the writer interface is ERP-neutral; the BC names stay for the BC connector's own code
+from app.integrations.erp.base import ErpPostingError, ErpWriter
+from app.integrations.erp.base import PostedDocument as PostedDocument
+
+BcPostingError = ErpPostingError
+BcWriter = ErpWriter
 
 BcRecord = dict[str, Any]
 
@@ -18,6 +24,7 @@ class BcEntity(StrEnum):
     VENDORS = "vendors"
     VENDOR_BANK_ACCOUNTS = "vendorBankAccounts"
     ITEMS = "items"
+    ITEM_UNITS_OF_MEASURE = "itemUnitsOfMeasure"  # B2 (connector 1.2): MT = 1000 KG, BOX = 100 PCS
     PURCHASE_ORDERS = "purchaseOrders"
     PURCHASE_ORDER_LINES = "purchaseOrderLines"
     PURCHASE_RECEIPTS = "purchaseReceipts"
@@ -49,31 +56,4 @@ class BcClient(Protocol):
 
     def fetch(self, entity: BcEntity, modified_since: str | None = None) -> Iterator[BcRecord]:
         """All records of an entity, or only those changed after modified_since (ISO time)."""
-        ...
-
-
-# ------------------------------------------------------------------ writing to BC (A7)
-
-
-class BcPostingError(Exception):
-    """BC refused or failed a posting. The posting job retries; after the last attempt a
-    "posting failed" exception goes to the AP manager."""
-
-
-@dataclass(frozen=True)
-class PostedDocument:
-    document_no: str  # BC's draft / document number
-    posted_no: str  # BC's posted document number
-
-
-class BcWriter(Protocol):
-    """Creates documents in BC. Every call carries an idempotency key: sending the same one
-    twice returns the first result instead of posting again."""
-
-    def post_purchase_invoice(self, payload: dict[str, Any]) -> PostedDocument: ...
-
-    def create_credit_memo(self, payload: dict[str, Any]) -> PostedDocument: ...
-
-    def set_payment_hold(self, payload: dict[str, Any]) -> PostedDocument:
-        """Puts a posted invoice on hold for payment in BC (or lifts the hold)."""
         ...

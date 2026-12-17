@@ -155,6 +155,10 @@ SET last_run_at = now(), next_run_at = now() + make_interval(secs => :interval_s
 WHERE name = :name
 """
 
+GET_SCHEDULE = """
+SELECT name, job_type, payload FROM pay.job_schedule WHERE name = :name
+"""
+
 LIST_SCHEDULES = """
 SELECT name, job_type, interval_seconds, enabled, next_run_at, last_run_at
 FROM pay.job_schedule

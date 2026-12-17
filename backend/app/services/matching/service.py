@@ -23,7 +23,7 @@ from app.services.approvals import service as approvals
 from app.services.exceptions import service as exceptions
 from app.services.exceptions import sql as eq
 from app.services.invoices.normalize import po_numbers
-from app.services.matching import engine
+from app.services.matching import charges, engine
 from app.services.matching import sql as q
 
 MATCHABLE = ("validating", "exception", "pending_approval")
@@ -43,7 +43,8 @@ def tolerance(session: Session, company_id: uuid.UUID) -> engine.Tolerance:
 
     price_pct, price_amount = get("price")
     qty_pct, qty_amount = get("quantity")
-    return engine.Tolerance(price_pct, price_amount, qty_pct, qty_amount)
+    charge_pct, charge_amount = get("charge")  # B2: unplanned charges (packing, freight...)
+    return engine.Tolerance(price_pct, price_amount, qty_pct, qty_amount, charge_pct, charge_amount)
 
 
 def match_invoice(
@@ -57,21 +58,7 @@ def match_invoice(
     if invoice.status not in MATCHABLE:
         return {"skipped": f"invoice is '{invoice.status}'"}
 
-    lines = [
-        engine.InvoiceLine(
-            r.id,
-            r.line_no,
-            r.description,
-            r.item_id,
-            r.hsn_sac_code,
-            r.qty,
-            r.unit_price,
-            r.taxable_amount,
-            r.gst_rate,
-            r.manual_po_line_id,
-        )
-        for r in session.execute(text(q.GET_LINES), {"invoice_id": invoice_id})
-    ]
+    lines = _invoice_lines(session, invoice_id)
     po_lines = _po_lines(session, company, invoice) if invoice.vendor_id else []
     referenced = set(po_numbers(invoice.po_reference))
     tol = tolerance(session, company.company_id)
@@ -85,6 +72,9 @@ def match_invoice(
         "price_amount": str(tol.price_amount),
         "qty_pct": str(tol.qty_pct),
         "qty_amount": str(tol.qty_amount),
+        "charge_pct": str(tol.charge_pct),
+        "charge_amount": str(tol.charge_amount),
+        "notes": result.notes,  # B2: e.g. units converted
     }
     run_id = session.execute(
         text(q.INSERT_RUN),
@@ -211,6 +201,42 @@ def enqueue(
 # ------------------------------------------------------------------ helpers
 
 
+def _invoice_lines(session: Session, invoice_id: uuid.UUID) -> list[engine.InvoiceLine]:
+    """The invoice's lines with what B2 adds: unit, charge type, a person's receipt picks,
+    and whether a charge has been spread over receipt lines."""
+    picks: dict[Any, list[engine.ManualPick]] = defaultdict(list)
+    for m in session.execute(text(q.MANUAL_PICKS), {"invoice_id": invoice_id}):
+        picks[m.invoice_line_id].append(engine.ManualPick(m.goods_receipt_line_id, Decimal(m.qty)))
+    assigned = {
+        r.invoice_line_id
+        for r in session.execute(text(q.ASSIGNED_CHARGE_LINES), {"invoice_id": invoice_id})
+    }
+    lines = []
+    for r in session.execute(text(q.GET_LINES), {"invoice_id": invoice_id}):
+        charge_type = charges.classify(r.description, r.hsn_sac_code, r.item_id is not None)
+        if charge_type != r.charge_type:
+            session.execute(text(q.SET_CHARGE_TYPE), {"charge_type": charge_type, "line_id": r.id})
+        lines.append(
+            engine.InvoiceLine(
+                r.id,
+                r.line_no,
+                r.description,
+                r.item_id,
+                r.hsn_sac_code,
+                r.qty,
+                r.unit_price,
+                r.taxable_amount,
+                r.gst_rate,
+                r.manual_po_line_id,
+                r.uom,
+                charge_type,
+                tuple(picks.get(r.id, [])),
+                r.id in assigned,
+            )
+        )
+    return lines
+
+
 def _po_lines(session: Session, company: CompanyContext, invoice: Any) -> list[engine.PoLine]:
     rows = session.execute(
         text(q.PO_LINES), {"company_id": company.company_id, "vendor_id": invoice.vendor_id}
@@ -225,6 +251,11 @@ def _po_lines(session: Session, company: CompanyContext, invoice: Any) -> list[e
         receipts[r.purchase_order_line_id].append(
             engine.Receipt(r.id, r.receipt_no, r.receipt_date, left)
         )
+    units: dict[Any, list[tuple[str, Decimal]]] = defaultdict(list)
+    item_ids = list({row.item_id for row in rows if row.item_id})
+    if item_ids:
+        for u in session.execute(text(q.ITEM_UNITS), {"item_ids": item_ids}):
+            units[u.item_id].append((u.uom_code, Decimal(u.qty_per_base)))
     return [
         engine.PoLine(
             r.id,
@@ -240,6 +271,8 @@ def _po_lines(session: Session, company: CompanyContext, invoice: Any) -> list[e
             Decimal(r.qty_ordered),
             Decimal(r.qty_received),
             tuple(receipts.get(r.id, [])),
+            r.uom,
+            tuple(units.get(r.item_id, [])),
         )
         for r in rows
     ]

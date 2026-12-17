@@ -153,3 +153,23 @@ def test_duplicate_score(a: c.InvoiceKey, b: c.InvoiceKey, expected: float) -> N
 def test_name_similarity_ignores_company_suffixes() -> None:
     assert c.name_similarity("APEX STEEL SUPPLIES PVT LTD", "Apex Steel Supplies") == 1.0
     assert c.name_similarity("R K ENTERPRISES", "Apex Steel Supplies") < 0.6
+
+
+def test_numbering_restarts_in_april_are_not_duplicates() -> None:
+    """A9: many vendors start at 1 again on 1 April; the same number is only a duplicate
+    within one financial year."""
+    last_year = c.InvoiceKey(uuid.uuid4(), "INV/0001", date(2026, 4, 3), Decimal("5000"))
+    this_year = c.InvoiceKey(uuid.uuid4(), "INV-0001", date(2027, 4, 2), Decimal("7200"))
+    assert c.duplicate_score(this_year, last_year)[0] == 0.0
+    same_year = c.InvoiceKey(uuid.uuid4(), "inv 0001", date(2026, 9, 1), Decimal("7200"))
+    assert c.duplicate_score(same_year, last_year)[0] == 1.0
+    assert c.fiscal_year(date(2027, 3, 31)) == 2026 and c.fiscal_year(date(2027, 4, 1)) == 2027
+
+
+def test_monthly_bills_with_the_same_amount_are_not_duplicates() -> None:
+    """Rent, AMC: similar numbers, same amount, a month apart."""
+    october = c.InvoiceKey(uuid.uuid4(), "RENT/26-27/007", date(2026, 10, 1), Decimal("50000"))
+    november = c.InvoiceKey(uuid.uuid4(), "RENT/26-27/008", date(2026, 11, 1), Decimal("50000"))
+    assert c.duplicate_score(november, october)[0] == 0.0
+    resent = c.InvoiceKey(uuid.uuid4(), "RENT-26-27-0O7", date(2026, 10, 3), Decimal("50000"))
+    assert c.duplicate_score(resent, october)[0] >= c.DUPLICATE_THRESHOLD

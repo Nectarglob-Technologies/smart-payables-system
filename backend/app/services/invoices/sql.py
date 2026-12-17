@@ -219,6 +219,17 @@ ORDER BY r.started_at DESC
 LIMIT 1
 """
 
+# A9: find an invoice by the vendor's code and number (for ERP pages and other callers)
+LOOKUP_INVOICE = """
+SELECT i.id AS invoice_id, i.status, i.document_type, i.invoice_no, i.invoice_date,
+       i.grand_total, v.erp_no AS vendor_no, i.erp_document_no, i.erp_posted_document_no,
+       i.payment_hold
+FROM pay.invoice i JOIN pay.vendor v ON v.id = i.vendor_id
+WHERE i.company_id = :company_id AND v.erp_no = :vendor_no
+  AND i.invoice_no_normalized = pay.normalize_doc_no(:invoice_no)
+ORDER BY i.created_at DESC
+"""
+
 GET_LINES = """
 SELECT l.*, it.erp_no AS item_no
 FROM pay.invoice_line l LEFT JOIN pay.item it ON it.id = l.item_id

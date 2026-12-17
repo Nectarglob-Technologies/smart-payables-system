@@ -25,6 +25,7 @@ _KEYS: dict[BcEntity, tuple[str, ...]] = {
     BcEntity.VENDORS: ("number",),
     BcEntity.VENDOR_BANK_ACCOUNTS: ("vendorNumber", "code"),
     BcEntity.ITEMS: ("number",),
+    BcEntity.ITEM_UNITS_OF_MEASURE: ("itemNumber", "code"),
     BcEntity.PURCHASE_ORDERS: ("number",),
     BcEntity.PURCHASE_ORDER_LINES: ("documentNumber", "lineNo"),
     BcEntity.PURCHASE_RECEIPTS: ("number",),
@@ -110,6 +111,14 @@ BANK_ACCOUNTS = [
     ("SP-V003", "Bright IT - Test Bank", "30123456789", "SPTB0000303"),
     ("SP-V004", "Shree Packaging - Test Bank", "20987654321100", "SPTB0000404"),
     ("SP-V005", "Deccan Traders - Test Bank", "112233445566", "SPTB0000505"),
+]
+
+# B2: other units an item is bought in (item, unit, base units in it): rod by the tonne,
+# bolts and nuts by the box of 100
+ITEM_UNITS = [
+    ("SP-ROD12", "MT", 1000),
+    ("SP-BOLT10", "BOX", 100),
+    ("SP-NUT10", "BOX", 100),
 ]
 
 # number, description, unit, type, HSN/SAC, GST group
@@ -222,6 +231,9 @@ class FakeBcClient:
                 self._apply_payment(payment)
 
     # ------------------------------------------------------------------ BcClient
+
+    def local_currency(self) -> str:
+        return "INR"
 
     def describe(self) -> str:
         return "fake (built-in test data)"
@@ -583,6 +595,11 @@ class FakeBcClient:
                 "blocked": False,
             }
             self.add(e.ITEMS, items[number])
+            self.add(e.ITEM_UNITS_OF_MEASURE,
+                     {"itemNumber": number, "code": uom, "qtyPerUnitOfMeasure": 1})  # fmt: skip
+        for number, code, per_base in ITEM_UNITS:
+            self.add(e.ITEM_UNITS_OF_MEASURE,
+                     {"itemNumber": number, "code": code, "qtyPerUnitOfMeasure": per_base})  # fmt: skip
 
         order_lines: dict[tuple[str, int], BcRecord] = {}
         for number, vendor, tag, order_date, lines in ORDERS:
