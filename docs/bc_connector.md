@@ -1,8 +1,9 @@
 # Smart Payables Connector (BC extension)
 
 `bc-extension\` is the part of Smart Payables that runs **inside** Business Central. It
-publishes ten **read-only** APIs (eight in version 1.0) that the backend sync reads (fields: `docs\bc_api_contract.md`).
-It contains no business logic and never changes data. Customers will install this extension;
+publishes twelve **read-only** APIs (eight in version 1.0) that the backend sync reads (fields: `docs\bc_api_contract.md`).
+From version 1.4 it also has one API that **writes**: it creates (and optionally posts) purchase
+invoices for approved invoices (`docs\bc_posting.md`). Everything else stays read-only. Customers will install this extension;
 `bc-test-data\` is for development only.
 
 | API (entity set) | BC table | Page |
@@ -19,6 +20,17 @@ It contains no business logic and never changes data. Customers will install thi
 | `openPurchaseInvoices` (1.1) | Vendor Ledger Entry (open invoices) | 50129 |
 | `itemUnitsOfMeasure` (1.2) | Item Unit of Measure | 50130 |
 | `locations` (1.3) | Location (with the India fields State Code and GST Registration No.) | 50131 |
+| `postingRequests` (1.4, **writes**) | SP Posting Request (table 50122) → Purchase Header/Line | 50132 |
+| `postingSetupChecks` (1.4) | Temporary checks (table 50123): LCY, number series, GST, item charges | 50133 |
+
+Version 1.4.0.0 (B6a) adds the posting request API. The backend sends one request per approved
+invoice (or payment hold) with a unique key and calls its action `process`; codeunit 50122
+*SP Posting Processor* creates the purchase invoice (receipt lines through BC's Get Receipt
+Lines, item charges, dimensions, location, On Hold) and posts it when asked. Codeunit 50123
+*SP Field Writer* sets India fields by name; codeunit 50124 *SP GST Reader* reads the posted GST
+from the Detailed GST Ledger. `postedPurchaseInvoices` gains `preAssignedNo` and `gstAmount`, so
+the sync recognises invoices that an accountant posted in BC. New permission set 50121
+`SP CONNECTOR POST`.
 
 Version 1.3.0.0 (B3) adds the locations page (read through a temporary buffer table 50121,
 like the GST registrations, so no India dependency) and read access to **Location**, for the
@@ -66,6 +78,8 @@ On BC's **Microsoft Entra Applications** page, open the backend's app (see
 |---|---|
 | `SP CONNECTOR READ` | The ten APIs and the tables they read (incl. vendor ledger, payment terms) |
 | `D365 READ` | Read access to the India GST tables, which this extension doesn't name |
+| `SP CONNECTOR POST` (1.4) | The posting request API and the tables it writes |
+| `D365 PURCH DOC, POST` (1.4) | Create and post purchase invoices |
 
 ## Test it
 

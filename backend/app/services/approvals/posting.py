@@ -8,6 +8,8 @@ goes to the AP manager, who can retry.
 
 import json
 import uuid
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -33,6 +35,12 @@ def queue_invoice(
     ).one()
     lines: list[dict[str, Any]] = []
     rows = session.execute(text(q.POSTING_LINES), {"invoice_id": invoice_id}).all()
+    dims = defaultdict(list)  # B6a: Division / Location per line (B4b)
+    for d in session.execute(text(q.POSTING_DIMENSIONS), {"invoice_id": invoice_id}):
+        dims[d.invoice_line_id].append(d)
+    charges = defaultdict(list)  # B6a: charges spread over receipt lines (B2)
+    for c in session.execute(text(q.POSTING_CHARGES), {"invoice_id": invoice_id}):
+        charges[c.invoice_line_id].append(c)
     for line_id in dict.fromkeys(r.invoice_line_id for r in rows):
         parts = [r for r in rows if r.invoice_line_id == line_id]
         first = parts[0]
@@ -41,6 +49,7 @@ def queue_invoice(
             if first.unit_price is not None
             else first.taxable_amount / (first.qty or 1)
         )
+        mine = dims.get(line_id, [])
         base = {
             "invoice_line_no": first.line_no,
             "type": "item" if first.item_no else "gl_account",
@@ -49,8 +58,29 @@ def queue_invoice(
             "description": first.description,
             "unit_cost": str(price),
             "hsn": first.hsn_sac_code,
+            "gst_group_code": first.gst_group_code,
             "gst_rate": str(first.gst_rate) if first.gst_rate is not None else None,
+            # the place the line's cost goes; "manual" = a person chose it (overrides BC's)
+            "dimensions": _dimensions(mine),
         }
+        spread = charges.get(line_id)
+        if spread:  # a charge spread over receipt lines: an item charge (or a G/L line)
+            total = sum((Decimal(c.amount) for c in spread), Decimal(0)) or Decimal(1)
+            lines.append(
+                base
+                | {
+                    "type": "charge" if spread[0].treatment == "item_charge" else "gl_account",
+                    "qty": "1",
+                    "unit_cost": str(first.taxable_amount),
+                    "receipt_no": None,
+                    "assignments": [
+                        {"receipt_no": c.receipt_no, "receipt_line_no": c.receipt_line_no,
+                         "share": str((Decimal(c.amount) / total).quantize(Decimal("0.00001")))}
+                        for c in spread
+                    ],
+                }
+            )  # fmt: skip
+            continue
         allocated = Decimal(0)
         for p in parts:
             if p.receipt_no:
@@ -68,13 +98,20 @@ def queue_invoice(
         rest = Decimal(first.qty or 1) - allocated
         if rest > 0:  # e.g. an accepted charge that isn't on any PO
             lines.append(base | {"qty": str(rest), "receipt_no": None})
+    locations = [d for rows_ in dims.values() for d in rows_ if d.location_code]
     payload = {
         "idempotency_key": f"post_purchase_invoice:{invoice_id}",
         "vendor_no": invoice.vendor_no,
         "vendor_invoice_no": invoice.invoice_no,
         "invoice_date": str(invoice.invoice_date),
+        "posting_date": str(today_in_india()),  # B6a: the day it's approved and sent
         "due_date": _due_date(invoice),
         "buyer_gstin": invoice.buyer_gstin,
+        "currency": getattr(invoice, "currency", "INR") or "INR",
+        # B6a: the header location (its GST registration): where most of the cost goes
+        "location_code": max(locations, key=lambda d: d.amount).location_code
+        if locations
+        else None,
         "total": str(invoice.grand_total),
         "payment_hold": bool(invoice.payment_hold),
         "lines": lines,
@@ -186,31 +223,21 @@ def send(
             after={"bc_posted_no": doc.posted_no},
         )
         return {"sent": msg.message_type, "bc_posted_no": doc.posted_no}
-    if msg.aggregate_type == "invoice":
+    if msg.aggregate_type == "invoice" and not doc.posted:
+        # B6a (ERP_POST_MODE=create): created in BC; an accountant posts it there and the BC
+        # sync finishes it (mark_posted)
         session.execute(
-            text(q.INVOICE_POSTED),
-            {
-                "document_no": doc.document_no,
-                "posted_no": doc.posted_no,
-                "invoice_id": msg.aggregate_id,
-            },
+            text(q.INVOICE_IN_ERP),
+            {"document_no": doc.document_no, "invoice_id": msg.aggregate_id},
         )
-        session.execute(text(q.MARK_RECEIPTS_INVOICED), {"invoice_id": msg.aggregate_id})
-        session.execute(text(q.MARK_PO_LINES_INVOICED), {"invoice_id": msg.aggregate_id})
-        audit.record(
-            session,
-            actor,
-            "invoice.posted",
-            "invoice",
-            msg.aggregate_id,
-            after={"bc_document_no": doc.document_no, "bc_posted_no": doc.posted_no},
-        )
-        session.flush()
-        _hold_set_while_posting(session, company, msg)
-        for note in session.execute(
-            text(q.APPROVED_DEBIT_NOTES), {"invoice_id": msg.aggregate_id}
-        ).all():
-            queue_credit_memo(session, company, note.id)
+        audit.record(session, actor, "invoice.created_in_erp", "invoice", msg.aggregate_id,
+                     after={"bc_document_no": doc.document_no})  # fmt: skip
+        return {"sent": msg.message_type, "bc_document_no": doc.document_no, "posted": False}
+    if msg.aggregate_type == "invoice":
+        mark_posted(
+            session, company, msg.aggregate_id, doc.document_no, doc.posted_no, doc.gst_amount,
+            sent_with_hold=bool(msg.payload.get("payment_hold")),
+        )  # fmt: skip
     else:
         session.execute(
             text(q.DEBIT_NOTE_POSTED),
@@ -229,6 +256,93 @@ def send(
         "bc_document_no": doc.document_no,
         "bc_posted_no": doc.posted_no,
     }
+
+
+def mark_posted(
+    session: Session,
+    company: CompanyContext,
+    invoice_id: uuid.UUID,
+    document_no: str,
+    posted_no: str,
+    gst_amount: Decimal | None = None,
+    *,
+    sent_with_hold: bool,
+) -> None:
+    """The invoice is posted in BC (by us, or by an accountant after ERP_POST_MODE=create):
+    receipts and PO lines count as invoiced, BC's GST is compared with the invoice, a payment
+    hold changed meanwhile is sent, and approved debit notes go to BC."""
+    session.execute(
+        text(q.INVOICE_POSTED),
+        {"document_no": document_no, "posted_no": posted_no, "invoice_id": invoice_id},
+    )
+    session.execute(text(q.MARK_RECEIPTS_INVOICED), {"invoice_id": invoice_id})
+    session.execute(text(q.MARK_PO_LINES_INVOICED), {"invoice_id": invoice_id})
+    audit.record(
+        session,
+        audit.system_actor(company, "job"),
+        "invoice.posted",
+        "invoice",
+        invoice_id,
+        after={"bc_document_no": document_no, "bc_posted_no": posted_no,
+               "bc_gst": str(gst_amount) if gst_amount is not None else None},
+    )  # fmt: skip
+    session.flush()
+    if gst_amount is not None:
+        compare_gst(session, company, invoice_id, gst_amount)
+    _hold_changed_while_posting(session, company, invoice_id, sent_with_hold)
+    for note in session.execute(text(q.APPROVED_DEBIT_NOTES), {"invoice_id": invoice_id}).all():
+        queue_credit_memo(session, company, note.id)
+
+
+GST_TOLERANCE = Decimal("1.00")
+
+
+def compare_gst(
+    session: Session, company: CompanyContext, invoice_id: uuid.UUID, bc_gst: Decimal
+) -> None:
+    """B6a: the GST BC calculated vs the invoice (or, under reverse charge, the GST we pay
+    ourselves). More than Rs 1 apart: an exception for Tax (the credit claimed must match)."""
+    session.execute(text(q.SET_ERP_GST), {"gst": bc_gst, "invoice_id": invoice_id})
+    inv = session.execute(
+        text(q.INVOICE_FOR_POSTING), {"invoice_id": invoice_id, "company_id": company.company_id}
+    ).one()
+    ours = sum(
+        (Decimal(getattr(inv, k, 0) or 0) for k in ("cgst_amount", "sgst_amount", "igst_amount")),
+        Decimal(0),
+    ) + Decimal(getattr(inv, "rcm_tax_amount", 0) or 0)  # fmt: skip
+    if abs(Decimal(bc_gst) - ours) > GST_TOLERANCE:
+        exceptions.open_exception(
+            session,
+            company.company_id,
+            invoice_id,
+            "gst",
+            f"BC calculated GST of Rs {bc_gst} on the posted invoice {inv.erp_posted_document_no}, "
+            f"but the invoice shows Rs {ours}: check BC's GST setup (GST group, HSN/SAC, "
+            "location) before claiming the credit",
+        )
+
+
+def finish_from_erp(
+    session: Session,
+    company: CompanyContext,
+    document_no: str,
+    posted_no: str,
+    gst_amount: Decimal | None,
+) -> bool:
+    """B6a: the BC sync found a posted invoice made from one of our drafts (Pre-Assigned No.):
+    the invoice created with ERP_POST_MODE=create is posted now."""
+    row = session.execute(
+        text(q.IN_ERP_BY_DOCUMENT),
+        {"company_id": company.company_id, "document_no": document_no},
+    ).first()
+    if row is None:
+        return False
+    sent = session.execute(
+        text(q.SENT_WITH_HOLD), {"invoice_id": row.id}
+    ).scalar()  # what the hold was when the draft was made
+    mark_posted(session, company, row.id, document_no, posted_no, gst_amount,
+                sent_with_hold=bool(sent))  # fmt: skip
+    return True
 
 
 def retry(
@@ -251,25 +365,40 @@ def queue_message(
     return _outbox(session, company, message_type, aggregate_type, aggregate_id, payload)
 
 
+def today_in_india() -> date:
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+
+
+def _dimensions(rows: list[Any]) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    first = rows[0]
+    return {
+        "location_code": first.location_code,
+        "dimension_1_code": first.dimension_1_code,
+        "dimension_2_code": first.dimension_2_code,
+        "manual": first.source == "manual",
+    }
+
+
 def _due_date(invoice: Any) -> str | None:
     """MSME vendors: BC's due date is the 43B(h) pay-by date when that's earlier."""
     dates = [d for d in (invoice.due_date, invoice.msme_pay_by_date) if d is not None]
     return str(min(dates)) if dates else None
 
 
-def _hold_set_while_posting(session: Session, company: CompanyContext, msg: Any) -> None:
-    """A hold put on while the invoice was being posted went to BC without it: send it now."""
-    if msg.message_type != "post_purchase_invoice" or msg.payload.get("payment_hold"):
-        return
+def _hold_changed_while_posting(
+    session: Session, company: CompanyContext, invoice_id: uuid.UUID, sent_with_hold: bool
+) -> None:
+    """A hold put on (or lifted) while the invoice was on its way to BC: send it now."""
     row = session.execute(
-        text(q.INVOICE_FOR_POSTING),
-        {"invoice_id": msg.aggregate_id, "company_id": company.company_id},
+        text(q.INVOICE_FOR_POSTING), {"invoice_id": invoice_id, "company_id": company.company_id}
     ).one()
-    if row.payment_hold and row.erp_posted_document_no:
+    if bool(row.payment_hold) != sent_with_hold and row.erp_posted_document_no:
         from app.services import payment_hold  # (payment_hold imports this module)
 
         payment_hold.send_to_bc(
-            session, company, msg.aggregate_id, row.erp_posted_document_no, hold=True
+            session, company, invoice_id, row.erp_posted_document_no, hold=bool(row.payment_hold)
         )
 
 

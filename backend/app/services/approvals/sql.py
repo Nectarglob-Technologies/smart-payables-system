@@ -130,7 +130,7 @@ FROM pay.variance v
 JOIN pay.match_run m ON m.id = v.match_run_id AND m.is_current
 JOIN pay.invoice i ON i.id = m.invoice_id
 WHERE i.company_id = :company_id AND v.resolution = 'debit_note'
-  AND i.status IN ('pending_approval', 'approved', 'posting', 'posted')
+  AND i.status IN ('pending_approval', 'approved', 'posting', 'in_erp', 'posted')
 """
 
 # ------------------------------------------------------------------ debit notes
@@ -238,7 +238,7 @@ SELECT il.id AS invoice_line_id, il.line_no, il.description, il.qty, il.unit_pri
        il.taxable_amount,
        il.hsn_sac_code, il.gst_rate, il.item_code_printed, it.erp_no AS item_no,
        a.qty_allocated, po.po_no, pl.erp_line_no AS po_line_no, pl.line_type,
-       pl.gl_account_no, gr.receipt_no, gl.erp_line_no AS receipt_line_no
+       pl.gl_account_no, pl.gst_group_code, gr.receipt_no, gl.erp_line_no AS receipt_line_no
 FROM pay.invoice_line il
 LEFT JOIN pay.item it ON it.id = il.item_id
 LEFT JOIN pay.match_run m ON m.invoice_id = il.invoice_id AND m.is_current
@@ -250,6 +250,43 @@ LEFT JOIN pay.goods_receipt gr ON gr.id = gl.goods_receipt_id
 WHERE il.invoice_id = :invoice_id
 ORDER BY il.line_no, gr.receipt_date, gr.receipt_no
 """
+
+# B6a: Division / Location per line, and charges spread over receipt lines (for BC)
+POSTING_DIMENSIONS = """
+SELECT d.invoice_line_id, d.location_code, d.dimension_1_code, d.dimension_2_code, d.amount,
+       d.source
+FROM pay.invoice_line_dimension d JOIN pay.invoice_line l ON l.id = d.invoice_line_id
+WHERE l.invoice_id = :invoice_id
+ORDER BY d.amount DESC
+"""
+
+POSTING_CHARGES = """
+SELECT c.invoice_line_id, c.amount, c.treatment, gr.receipt_no, gl.erp_line_no AS receipt_line_no
+FROM pay.charge_assignment c
+JOIN pay.invoice_line l ON l.id = c.invoice_line_id
+JOIN pay.goods_receipt_line gl ON gl.id = c.goods_receipt_line_id
+JOIN pay.goods_receipt gr ON gr.id = gl.goods_receipt_id
+WHERE l.invoice_id = :invoice_id
+ORDER BY gr.receipt_no, gl.erp_line_no
+"""
+
+INVOICE_IN_ERP = """
+UPDATE pay.invoice SET status = 'in_erp', erp_document_no = :document_no
+WHERE id = :invoice_id
+"""
+
+IN_ERP_BY_DOCUMENT = """
+SELECT id FROM pay.invoice
+WHERE company_id = :company_id AND status = 'in_erp' AND erp_document_no = :document_no
+"""
+
+SENT_WITH_HOLD = """
+SELECT CAST(payload ->> 'payment_hold' AS boolean) FROM pay.outbox_message
+WHERE aggregate_id = :invoice_id AND message_type = 'post_purchase_invoice'
+ORDER BY created_at DESC LIMIT 1
+"""
+
+SET_ERP_GST = "UPDATE pay.invoice SET erp_gst_amount = :gst WHERE id = :invoice_id"
 
 INVOICE_FOR_POSTING = """
 SELECT i.*, v.erp_no AS vendor_no

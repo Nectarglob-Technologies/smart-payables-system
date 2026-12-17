@@ -7,6 +7,7 @@ uv run python -m app.cli reset-local     empty all local data (keeps tables and 
 uv run python -m app.cli make-samples    write the sample invoice PDFs to samples\\invoices
 uv run python -m app.cli fake-bc receive PO-1004 40   fake BC only: goods received in BC
 uv run python -m app.cli bc-quality      what in the synced BC data needs fixing (B0)
+uv run python -m app.cli bc-posting-check   is BC ready for creating purchase invoices (B6a)
 uv run python -m app.cli bc-webhooks [status|ensure|remove]   BC change notifications (B0)
 uv run python -m app.cli ai-pilot D:\\pilot [--template] [--fresh]   reading accuracy (B1)
 uv run python -m app.cli ai-replay [--limit 20]   read saved Azure answers again, free (B1)
@@ -245,6 +246,27 @@ def fake_bc_pay(invoice_no: str, amount: str | None) -> int:
     return 0
 
 
+def bc_posting_check() -> int:
+    """B6a: is BC ready for Smart Payables to create purchase invoices? Read only."""
+    from app.services.bc_sync import posting_check
+
+    settings = get_settings()
+    with _session_factory()() as session:
+        connection = load_connection(session, settings.sp_tenant_code, settings.sp_company_name)
+        if connection is None:
+            print("Company not set up yet: run scripts\\seed_local.ps1 first.", file=sys.stderr)
+            return 1
+        checks = posting_check.check(session, settings, connection.company_id)
+    marks = {"ok": "OK   ", "info": "info ", "warning": "WARN ", "error": "ERROR"}
+    for c in checks:
+        print(f"  {marks[c['level']]} {c['title']}")
+        if c["level"] != "ok" or c["code"] == "post_mode":
+            print(f"        {c['detail']}")
+    errors = sum(1 for c in checks if c["level"] == "error")
+    print(f"{errors} problem(s) to fix before posting." if errors else "Ready for posting.")
+    return 1 if errors else 0
+
+
 def bc_quality() -> int:
     """Data-quality report on the synced BC data (B0). Read only."""
     from app.services.bc_sync import quality
@@ -473,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
     sync_cmd.add_argument("--full", action="store_true", help="read everything, not only changes")
     commands.add_parser("bc-check", help="test each BC API against the contract")
     commands.add_parser("bc-quality", help="data-quality report on the synced BC data")
+    commands.add_parser("bc-posting-check", help="is BC ready for posting (B6a)")
     hooks_cmd = commands.add_parser("bc-webhooks", help="BC change notifications (webhooks)")
     hooks_cmd.add_argument(
         "action", choices=["status", "ensure", "remove"], nargs="?", default="status"
@@ -520,6 +543,8 @@ def main(argv: list[str] | None = None) -> int:
         return bc_check()
     if args.command == "bc-quality":
         return bc_quality()
+    if args.command == "bc-posting-check":
+        return bc_posting_check()
     if args.command == "bc-webhooks":
         return bc_webhooks(args.action)
     if args.command == "worker":

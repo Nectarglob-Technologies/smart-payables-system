@@ -177,6 +177,19 @@ with new invoice numbers: `scripts\make_samples.ps1 -Copy BC,F,G,X-RATE` (in
 | Learning | Upload the copies of BC, F, G; on each change line 1's UOM from PCS to NOS | Vendors → SP-V002: "Unit (lines) PCS → NOS, 3×, applied by itself" |
 | Learned value | Upload the copy of X-RATE | UOM NOS, amber, ↶ button; ↶ → PCS, the lesson is "off" |
 
+## Sending to BC (B6a): try it with your sandbox
+
+First do the BC setup in `docs\bc_posting.md` and `scripts\bc_posting_check.ps1` (no errors).
+Use fresh copies: `scripts\make_samples.ps1 -Copy BC`.
+
+| Try | How | Expect |
+|---|---|---|
+| Create | `switch_env.ps1 bc`, upload the copy of BC, let it be approved (auto, under ₹25,000) | Status **Created in BC**; in BC a purchase invoice for Pune Fasteners with the vendor invoice no., lines from the receipts DC-611 and DC-612, location PUNE |
+| Post in BC | Open it in BC → Statistics (GST 1,728) → Post; then `scripts\sync_bc.ps1` | Status **Posted**, BC's posted no. shown; no GST exception |
+| GST different | Before posting, change a line's GST Group Code in BC; post; sync | Posted, plus a **GST** exception for Tax with both amounts |
+| Hold | Put a payment hold on an approved invoice before it is sent | BC's invoice has On Hold = SPH |
+| Not yet | A USD import (sample IMP) approved | Sending waits: "imports in a foreign currency are sent to BC from B6b on" |
+
 ## Changing the data in tests
 
 ```python

@@ -15,7 +15,8 @@ from urllib.parse import quote
 import httpx
 
 from app.core.config import Settings
-from app.integrations.bc.base import BcEntity, BcRecord
+from app.integrations.bc.base import BcEntity, BcPostingError, BcRecord
+from app.integrations.erp.base import PostedDocument
 
 LOGIN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 API_ROOT = "https://api.businesscentral.dynamics.com/v2.0/{tenant}/{environment}"
@@ -135,6 +136,151 @@ class HttpBcClient:
             body: dict[str, Any] = json.loads(response.text, parse_float=Decimal)
             return body
         raise BcError(f"BC kept answering busy after {MAX_ATTEMPTS} attempts: {url}")
+
+    # ------------------------------------------------------------------ posting (B6a)
+
+    def post_purchase_invoice(self, payload: dict[str, Any]) -> PostedDocument:
+        """Creates the purchase invoice in BC (connector 1.4, postingRequests), and posts it
+        when ERP_POST_MODE=post. GST is calculated by BC's India tax engine."""
+        if (payload.get("currency") or "INR") != "INR":
+            raise BcPostingError(
+                f"Invoice in {payload['currency']}: imports in a foreign currency are sent to BC "
+                "from B6b on; create this one in BC by hand"
+            )
+        request = self._posting_request(
+            payload["idempotency_key"], "PurchaseInvoice", self._bc_invoice(payload)
+        )
+        return PostedDocument(
+            str(request.get("documentNo") or ""),
+            str(request.get("postedDocumentNo") or ""),
+            posted=request.get("status") == "Posted",
+            gst_amount=Decimal(str(request["gstAmount"]))
+            if request.get("status") == "Posted" and request.get("gstAmount") is not None
+            else None,
+        )
+
+    def set_payment_hold(self, payload: dict[str, Any]) -> PostedDocument:
+        """On Hold on the posted invoice's vendor ledger entry (or lifted)."""
+        request = self._posting_request(
+            payload["idempotency_key"],
+            "PaymentHold",
+            {"postedNo": payload["posted_no"], "vendorNo": payload.get("vendor_no") or "",
+             "hold": bool(payload.get("hold"))},
+        )  # fmt: skip
+        posted = str(request.get("postedDocumentNo") or payload["posted_no"])
+        return PostedDocument(posted, posted)
+
+    def create_credit_memo(self, payload: dict[str, Any]) -> PostedDocument:
+        raise BcPostingError(
+            f"Debit note {payload.get('debit_note_no')}: credit memos are sent to BC from B6b "
+            "on; create it in BC by hand for now"
+        )
+
+    def _bc_invoice(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Our neutral payload as the connector's purchase invoice request."""
+        s = self._settings
+        lines: list[dict[str, Any]] = []
+        for line in payload.get("lines", []):
+            dims = line.get("dimensions") or {}
+            place = {
+                "locationCode": dims.get("location_code") or "",
+                "dimension1": dims.get("dimension_1_code") or "",
+                "dimension2": dims.get("dimension_2_code") or "",
+            }
+            no = line.get("invoice_line_no")
+            if line.get("receipt_no"):
+                lines.append(
+                    {"kind": "receipt", "receiptNo": line["receipt_no"],
+                     "receiptLineNo": line["receipt_line_no"], "quantity": line["qty"],
+                     "directUnitCost": line["unit_cost"],
+                     # BC copies location and dimensions from the receipt; a person's choice wins
+                     **(place if dims.get("manual") else {})}
+                )  # fmt: skip
+            elif line.get("type") == "charge":
+                if not s.bc_item_charge_no:
+                    raise BcPostingError(
+                        f"Line {no} is a charge spread over receipts: set BC_ITEM_CHARGE_NO "
+                        "(e.g. P-FREIGHT) in backend\\.env"
+                    )
+                lines.append(
+                    {"kind": "charge", "no": s.bc_item_charge_no,
+                     "description": line["description"], "directUnitCost": line["unit_cost"],
+                     **place,
+                     "assignments": [{"receiptNo": a["receipt_no"],
+                                      "receiptLineNo": a["receipt_line_no"], "share": a["share"]}
+                                     for a in line.get("assignments", [])]}
+                )  # fmt: skip
+            elif line.get("item_no"):
+                lines.append(
+                    {"kind": "item", "no": line["item_no"], "description": line["description"],
+                     "quantity": line["qty"], "directUnitCost": line["unit_cost"], **place}
+                )  # fmt: skip
+            else:
+                account = line.get("gl_account_no") or s.bc_charge_gl_account
+                if not account:
+                    raise BcPostingError(
+                        f"Line {no} ({line.get('description')}) has no PO line and no G/L account: "
+                        "set BC_CHARGE_GL_ACCOUNT in backend\\.env"
+                    )
+                lines.append(
+                    {"kind": "gl", "no": account, "description": line["description"],
+                     "quantity": line["qty"], "directUnitCost": line["unit_cost"],
+                     "gstGroupCode": line.get("gst_group_code") or "",
+                     "hsnSacCode": line.get("hsn") or "", **place}
+                )  # fmt: skip
+        return {
+            "vendorNo": payload["vendor_no"],
+            "vendorInvoiceNo": payload["vendor_invoice_no"],
+            "documentDate": payload.get("invoice_date") or "",
+            "postingDate": payload.get("posting_date") or "",
+            "dueDate": payload.get("due_date") or "",
+            "locationCode": payload.get("location_code") or "",
+            "onHold": bool(payload.get("payment_hold")),
+            "post": s.erp_post_mode == "post",
+            "lines": lines,
+        }
+
+    def _posting_url(self) -> str:
+        s = self._settings
+        return (
+            f"{self._root}/api/{s.bc_api_publisher}/{s.bc_api_group}/{s.bc_api_version}"
+            f"/companies({self.company_id()})/postingRequests"
+        )
+
+    def _posting_request(self, key: str, request_type: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Idempotent: a request already done in BC is returned as it is. A failed one is
+        tried again as a new request (KEY#2, #3 ...) so the latest payload is used."""
+        url = self._posting_url()
+        escaped = key.replace("'", "''")
+        earlier = self._get(url, {"$filter": f"startswith(idempotencyKey,'{escaped}')"})
+        tries: list[dict[str, Any]] = list(earlier.get("value", []))
+        for done in tries:
+            if done.get("status") in ("Created", "Posted", "Done"):
+                return done
+        created = self._request(
+            "POST",
+            url,
+            json_body={
+                "idempotencyKey": key if not tries else f"{key}#{len(tries) + 1}",
+                "requestType": request_type,
+                "payload": json.dumps(body, default=str),
+            },
+        )
+        request_id = created["id"]
+        self._request("POST", f"{url}({request_id})/Microsoft.NAV.process")
+        result = self._get(f"{url}({request_id})", None)
+        if result.get("status") == "Failed":
+            raise BcPostingError(f"BC refused it: {result.get('errorText') or 'no reason given'}")
+        return result
+
+    def posting_setup_checks(self) -> list[dict[str, Any]]:
+        """Is BC ready for posting? (connector 1.4 postingSetupChecks)"""
+        s = self._settings
+        url = (
+            f"{self._root}/api/{s.bc_api_publisher}/{s.bc_api_group}/{s.bc_api_version}"
+            f"/companies({self.company_id()})/postingSetupChecks"
+        )
+        return list(self._get(url, None).get("value", []))
 
     # ------------------------------------------------------------------ webhooks (B0)
 

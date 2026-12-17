@@ -26,4 +26,8 @@ def get_bc_writer(settings: Settings) -> BcWriter:
     """Where approved invoices and debit notes are posted (A7)."""
     if settings.bc_mode == "fake":
         return FakeBcClient(changes_file=fake_changes_file(settings))
-    raise BcPostingError("Posting to a real Business Central comes later: use BC_MODE=fake for now")
+    if settings.bc_mode == "sandbox":  # B6a: connector 1.4 creates (and posts) in BC
+        from app.integrations.bc.http import HttpBcClient
+
+        return HttpBcClient(settings)
+    raise BcPostingError(f"Unknown BC_MODE: {settings.bc_mode}")

@@ -251,11 +251,15 @@ def map_posted_invoice(record: BcRecord) -> Mapped:
     remaining = decimal(record.get("remainingAmount"))
     paid = max(total - remaining, Decimal(0))
     status = "paid" if remaining <= 0 and total > 0 else "partially_paid" if paid > 0 else "unpaid"
+    gst = record.get("gstAmount")
     return {
         "posted_no": number,
         "amount_paid": paid,
         "payment_status": status,
         "last_paid_at": bc_date(record.get("lastPaymentDate")),
+        # B6a (connector 1.4): the draft it was posted from (ours, if we created it) and BC's GST
+        "pre_assigned_no": optional_text(record.get("preAssignedNo")),
+        "gst_amount": decimal(gst) if gst not in (None, "") else None,
     }, []
 
 

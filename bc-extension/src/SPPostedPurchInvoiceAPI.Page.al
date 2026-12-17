@@ -34,6 +34,9 @@ page 50128 "SP Posted Purch. Invoice API"
                 field(closed; Closed) { }
                 field(lastPaymentDate; LastPaymentDate) { }
                 field(onHold; Rec."On Hold") { }
+                // 1.4 (B6a): the draft invoice number it was posted from, and BC's GST on it
+                field(preAssignedNo; PreAssignedNo) { }
+                field(gstAmount; GstAmount) { }
                 field(lastModifiedDateTime; Rec.SystemModifiedAt) { }
             }
         }
@@ -43,6 +46,13 @@ page 50128 "SP Posted Purch. Invoice API"
     begin
         LedgerReader.Read(Rec, AmountIncludingTax, RemainingAmount, LastPaymentDate);
         Closed := not Rec.Open;
+        PreAssignedNo := '';
+        GstAmount := 0;
+        if PurchInvHeader.Get(Rec."Document No.") then begin
+            PreAssignedNo := PurchInvHeader."Pre-Assigned No.";
+            if PreAssignedNo <> '' then  // only ours: invoices created from a draft
+                GstAmount := GstReader.PostedGst(Rec."Document No.");
+        end;
     end;
 
     var
@@ -51,4 +61,8 @@ page 50128 "SP Posted Purch. Invoice API"
         RemainingAmount: Decimal;
         Closed: Boolean;
         LastPaymentDate: Date;
+        PurchInvHeader: Record "Purch. Inv. Header";
+        GstReader: Codeunit "SP GST Reader";
+        PreAssignedNo: Code[20];
+        GstAmount: Decimal;
 }

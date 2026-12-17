@@ -192,6 +192,16 @@ def data_quality(session: SessionDep, connection: ConnectionDep) -> dict[str, An
     return quality.report(session, connection.company_id)
 
 
+@router.get("/bc/posting-check")
+def posting_check(
+    session: SessionDep, settings: SettingsDep, connection: ConnectionDep
+) -> list[dict[str, Any]]:
+    """B6a: is BC ready for Smart Payables to create purchase invoices? Read only."""
+    from app.services.bc_sync import posting_check as pc
+
+    return pc.check(session, settings, connection.company_id)
+
+
 @router.get("/bc/sync-runs", response_model=list[SyncRun])
 def sync_runs(session: SessionDep, connection: ConnectionDep, limit: int = 50) -> list[SyncRun]:
     return _runs(session, connection, min(limit, 500))

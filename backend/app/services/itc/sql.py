@@ -61,7 +61,7 @@ SELECT i.id, upper(regexp_replace(i.vendor_gstin, '\\s', '', 'g')) AS vendor_gst
 FROM pay.invoice i
 WHERE i.company_id = :company_id AND i.buyer_gst_registration_id = :registration_id
   AND i.document_type = 'invoice' AND i.vendor_gstin IS NOT NULL
-  AND i.status IN ('pending_approval', 'approved', 'posting', 'posted')
+  AND i.status IN ('pending_approval', 'approved', 'posting', 'in_erp', 'posted')
   AND (
       (i.invoice_date >= :start AND i.invoice_date < :end
        AND NOT EXISTS (SELECT 1 FROM pay.itc_reconciliation r
@@ -84,7 +84,7 @@ SELECT i.id, upper(regexp_replace(i.vendor_gstin, '\\s', '', 'g')) AS vendor_gst
 FROM pay.invoice i
 WHERE i.company_id = :company_id AND i.buyer_gst_registration_id = :registration_id
   AND i.document_type = 'invoice' AND i.vendor_gstin IS NOT NULL
-  AND i.status IN ('pending_approval', 'approved', 'posting', 'posted')
+  AND i.status IN ('pending_approval', 'approved', 'posting', 'in_erp', 'posted')
   AND i.invoice_date < CAST(:start AS date)
   AND i.invoice_date >= CAST(:start AS date) - interval '18 months'
   AND NOT EXISTS (SELECT 1 FROM pay.itc_reconciliation r WHERE r.invoice_id = i.id AND r.is_current)

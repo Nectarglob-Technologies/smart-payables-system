@@ -12,6 +12,7 @@ value; nothing in the core changes.
 """
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Protocol
 
 
@@ -23,7 +24,9 @@ class ErpPostingError(Exception):
 @dataclass(frozen=True)
 class PostedDocument:
     document_no: str  # the ERP's draft / document number
-    posted_no: str  # the ERP's posted document number
+    posted_no: str  # the ERP's posted document number ("" while only created, B6a)
+    posted: bool = True  # False: created in the ERP, an accountant posts it there (B6a)
+    gst_amount: Decimal | None = None  # the GST the ERP calculated when posting (B6a)
 
 
 class ErpWriter(Protocol):

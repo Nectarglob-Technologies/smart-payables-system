@@ -28,7 +28,7 @@ OPEN_INVOICES = """
 SELECT i.id FROM pay.invoice i
 JOIN pay.vendor v ON v.id = i.vendor_id
 WHERE i.company_id = :company_id AND i.document_type = 'invoice'
-  AND i.status IN ('pending_approval', 'approved', 'posting', 'posted')
+  AND i.status IN ('pending_approval', 'approved', 'posting', 'in_erp', 'posted')
   AND i.payment_status <> 'paid'
   AND (v.msme_category IN ('micro', 'small') OR i.msme_pay_by_date IS NOT NULL)
 """
@@ -44,7 +44,7 @@ SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date, i.grand_total, i.amount
 FROM pay.invoice i
 JOIN pay.vendor v ON v.id = i.vendor_id
 WHERE i.company_id = :company_id AND i.msme_pay_by_date IS NOT NULL
-  AND i.status IN ('pending_approval', 'approved', 'posting', 'posted')
+  AND i.status IN ('pending_approval', 'approved', 'posting', 'in_erp', 'posted')
   AND (CAST(:include_paid AS boolean) OR i.payment_status <> 'paid')
 ORDER BY i.payment_status = 'paid', i.msme_pay_by_date, i.invoice_no
 """

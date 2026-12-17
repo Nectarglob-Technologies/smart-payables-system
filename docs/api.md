@@ -75,6 +75,7 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | Data-quality report | `GET /bc/quality` |
 | Sync now (waits) / in the background | `POST /bc/sync?mode=delta\|full`, `POST /bc/sync-job` |
 | Sync history | `GET /bc/sync-runs` |
+| Is BC ready for posting? (B6a, read only) | `GET /bc/posting-check` |
 | Vendors, purchase orders | `GET /vendors`, `GET /purchase-orders` |
 | Vendor may bill without a PO (B3) | `PUT /vendors/{erp_no}/no-po` `{"no_po_needed": true}` |
 | Division / Location of an invoice line (B4b; all empty = automatic) | `PUT /invoices/{id}/lines/{line_no}/dimensions` `{"location_code", "dimension_1_code", "dimension_2_code"}` |

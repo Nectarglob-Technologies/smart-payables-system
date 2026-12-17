@@ -67,6 +67,8 @@ function statusOf(r: Row): { label: string; color: Color } {
       return { label: "Approved", color: "success" };
     case "posting":
       return (r.open_exceptions ?? 0) > 0 ? { label: "Posting failed", color: "danger" } : { label: "Posting to BC…", color: "informative" };
+    case "in_erp": // B6a: created in BC, an accountant posts it there
+      return { label: "Created in BC", color: "informative" };
     case "posted":
       return { label: "Posted in BC", color: "success" };
     case "exception":
@@ -83,7 +85,7 @@ function statusOf(r: Row): { label: string; color: Color } {
 function matches(r: Row, filter: Filter): boolean {
   const label = statusOf(r).label;
   if (filter === "review") return label === "Needs review";
-  if (filter === "submitted") return ["Matching…", "Validating…", "Waiting for approval", "Approved", "Posting to BC…"].includes(label);
+  if (filter === "submitted") return ["Matching…", "Validating…", "Waiting for approval", "Approved", "Posting to BC…", "Created in BC"].includes(label);
   if (filter === "posted") return label === "Posted in BC";
   if (filter === "problems") return ["Failed", "Duplicate", "Not an invoice?", "Posting failed"].includes(label) || label.startsWith("Exception");
   return true;

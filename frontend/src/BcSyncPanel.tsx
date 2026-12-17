@@ -67,6 +67,14 @@ const SEVERITY_COLOR: Record<QualityCheck["severity"], "danger" | "warning" | "i
   info: "informative",
 };
 
+interface PostingCheck {
+  code: string;
+  title: string;
+  ok: boolean;
+  detail: string;
+  level: "ok" | "info" | "warning" | "error";
+}
+
 interface SyncResult {
   ok: boolean;
   mode: string;
@@ -100,6 +108,13 @@ export default function BcSyncPanel() {
   }, []);
 
   useEffect(load, [load]);
+
+  // B6a: is BC ready for us to create purchase invoices?
+  const [postingChecks, setPostingChecks] = useState<PostingCheck[] | null>(null);
+  const checkPosting = () =>
+    getJson<PostingCheck[]>("/api/v1/bc/posting-check")
+      .then(setPostingChecks)
+      .catch((e: ApiError) => setError(e.message));
 
   const sync = (mode: "delta" | "full") => {
     setBusy(true);
@@ -172,6 +187,30 @@ export default function BcSyncPanel() {
           )}
         </Card>
       )}
+
+      <Card style={{ maxWidth: 900 }}>
+        <Body1>
+          <b>Posting into BC (B6a)</b>
+        </Body1>
+        <Caption1>Checks that BC is ready for Smart Payables to create purchase invoices. Read only.</Caption1>
+        <div>
+          <Button size="small" onClick={checkPosting}>
+            Check BC setup for posting
+          </Button>
+        </div>
+        {postingChecks?.map((c) => (
+          <Caption1 key={c.code}>
+            <Badge
+              size="small"
+              color={c.level === "ok" ? "success" : c.level === "error" ? "danger" : c.level === "warning" ? "warning" : "informative"}
+            >
+              {c.level === "ok" ? "OK" : c.level}
+            </Badge>{" "}
+            {c.title}
+            {c.level !== "ok" || c.code === "post_mode" ? `: ${c.detail}` : ""}
+          </Caption1>
+        ))}
+      </Card>
 
       {result && (
         <MessageBar intent={result.ok ? "success" : "error"}>

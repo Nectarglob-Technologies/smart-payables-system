@@ -17,6 +17,7 @@ permissionset 50120 "SP CONNECTOR READ"
         tabledata "Purch. Rcpt. Header" = R,
         tabledata "Purch. Rcpt. Line" = R,
         tabledata "Vendor Ledger Entry" = R,
+        tabledata "Purch. Inv. Header" = R,
         tabledata "Detailed Vendor Ledg. Entry" = R,
         tabledata "Payment Terms" = R,
         // 1.1.1 (A9): the local currency (LCY Code), read through the standard API v2.0
@@ -30,6 +31,7 @@ permissionset 50120 "SP CONNECTOR READ"
         tabledata "SP Location Buffer" = RIMD,
         codeunit "SP Field Reader" = X,
         codeunit "SP Ledger Reader" = X,
+        codeunit "SP GST Reader" = X,
         page "SP Company GST Reg. API" = X,
         page "SP Vendor API" = X,
         page "SP Vendor Bank Account API" = X,

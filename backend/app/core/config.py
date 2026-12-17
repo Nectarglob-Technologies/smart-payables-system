@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     bc_api_publisher: str = "smartpayables"
     bc_api_group: str = "ap"
     bc_api_version: str = "v1.0"
+    # B6a: approved invoices in a real BC (BC_MODE=sandbox): "create" = a purchase invoice is
+    # created in BC and an accountant posts it there; "post" = created and posted at once.
+    erp_post_mode: Literal["create", "post"] = "create"
+    bc_item_charge_no: str = ""  # item charge for freight spread over receipts (B2), e.g. P-FREIGHT
+    bc_charge_gl_account: str = ""  # G/L account for charges/lines with no PO line, e.g. 5410
 
     # Near-real-time BC changes (B0): BC calls this public HTTPS address (e.g. a Cloudflare
     # tunnel to scripts\run_webhook.ps1 on port 8001) when a record changes. Empty = polling only.

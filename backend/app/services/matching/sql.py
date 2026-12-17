@@ -29,7 +29,8 @@ SELECT g.id, g.purchase_order_line_id, r.receipt_no, r.receipt_date, g.qty_not_i
            JOIN pay.match_run m ON m.id = a.match_run_id AND m.is_current
            JOIN pay.invoice i ON i.id = m.invoice_id
            WHERE a.goods_receipt_line_id = g.id AND i.id <> :invoice_id
-             AND i.status IN ('validating', 'exception', 'pending_approval', 'approved', 'posting')
+             AND i.status IN ('validating', 'exception', 'pending_approval', 'approved',
+                              'posting', 'in_erp')
        ), 0) AS claimed
 FROM pay.goods_receipt_line g
 JOIN pay.goods_receipt r ON r.id = g.goods_receipt_id
@@ -169,7 +170,7 @@ FROM pay.match_allocation a
 JOIN pay.match_run m ON m.id = a.match_run_id AND m.is_current
 JOIN pay.invoice i ON i.id = m.invoice_id
 WHERE i.company_id = :company_id
-  AND i.status IN ('validating', 'exception', 'pending_approval', 'approved', 'posting')
+  AND i.status IN ('validating', 'exception', 'pending_approval', 'approved', 'posting', 'in_erp')
 GROUP BY a.purchase_order_line_id
 """
 
@@ -182,7 +183,8 @@ CLAIMED_ELSEWHERE = """
            JOIN pay.match_run m ON m.id = a.match_run_id AND m.is_current
            JOIN pay.invoice i ON i.id = m.invoice_id
            WHERE a.goods_receipt_line_id = g.id AND i.id <> :invoice_id
-             AND i.status IN ('validating', 'exception', 'pending_approval', 'approved', 'posting')
+             AND i.status IN ('validating', 'exception', 'pending_approval', 'approved',
+                              'posting', 'in_erp')
        ), 0)"""
 
 # Every receipt line of the vendor's open POs, with what's still open

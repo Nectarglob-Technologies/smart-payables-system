@@ -98,6 +98,10 @@ See `docs\approvals.md`. Ready invoices are approved (automatically, by an appro
 finance head), debit notes are created from "debit note" decisions, and approved documents
 are posted to BC. `scripts\fake_bc.ps1 fail-next-posting` tests posting failures.
 
+With your BC sandbox (B6a), approved invoices become purchase invoices in BC, created for an
+accountant to post (`ERP_POST_MODE=create`) or posted straight away (`post`). The BC setup
+needed and `scripts\bc_posting_check.ps1`: `docs\bc_posting.md`.
+
 ## Real BC data (B0)
 
 See `docs\bc_realtime.md`: your BC sandbox feeds a separate database (`scripts\switch_env.ps1

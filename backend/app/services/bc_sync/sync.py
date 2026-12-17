@@ -345,8 +345,22 @@ class BcSync:
             result.warnings += warnings
             if row is None:
                 continue
+            draft, gst = row.pop("pre_assigned_no"), row.pop("gst_amount")
+            if draft and self._finish_created(draft, row["posted_no"], gst):
+                result.records_written += 1
             if self._first(q.UPDATE_INVOICE_PAYMENT, company_id=self.connection.company_id, **row):
                 result.records_written += 1
+
+    def _finish_created(self, draft_no: str, posted_no: str, gst: Any) -> bool:
+        """B6a: an invoice we created in BC (ERP_POST_MODE=create) was posted there."""
+        from app.core.users import CompanyContext
+        from app.services.approvals import posting  # (posting doesn't import the sync)
+
+        row = self._first(q.COMPANY_OF_CONNECTION, company_id=self.connection.company_id)
+        if row is None:
+            return False
+        company = CompanyContext(row.tenant_id, row.id, row.name)
+        return posting.finish_from_erp(self.session, company, draft_no, posted_no, gst)
 
     def _sync_goods_receipts(self, result: StepResult, mode: SyncMode) -> None:
         vendors = self._ids(q.VENDOR_IDS)

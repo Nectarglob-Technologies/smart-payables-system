@@ -210,3 +210,47 @@ def test_send_back_cancels_the_approval(
     assert _status(session, invoice_id).status == "needs_review"
     assert _request(session, invoice_id).status == "cancelled"
     review.submit(session, _user(session, setup.company, "priya@example.com"), invoice_id)
+
+
+# ------------------------------------------------------------------ B6a
+
+
+class CreateOnlyBc:
+    """Like a real BC with ERP_POST_MODE=create: the purchase invoice is only created."""
+
+    def __init__(self) -> None:
+        self.payloads: list[dict[str, Any]] = []
+
+    def post_purchase_invoice(self, payload: dict[str, Any]) -> Any:
+        from app.integrations.erp.base import PostedDocument
+
+        self.payloads.append(payload)
+        return PostedDocument("PI-0042", "", posted=False)
+
+
+def test_created_in_bc_then_posted_there(
+    session: Session, storage: LocalFolderStorage, setup: Setup
+) -> None:
+    invoice_id = _ready(session, storage, setup, "BC")  # clean, Rs 11,328, CGST + SGST 1,728
+    bc = CreateOnlyBc()
+    message = session.execute(
+        text("SELECT id FROM pay.outbox_message WHERE aggregate_id = :i"), {"i": invoice_id}
+    ).scalar_one()
+    posting.send(session, setup.company, message, bc, final_attempt=True)  # type: ignore[arg-type]
+    sent = bc.payloads[0]
+    assert sent["location_code"] == "PUNE" and sent["posting_date"]
+    assert sent["lines"][0]["dimensions"]["location_code"] == "PUNE"
+    assert _status(session, invoice_id).status == "in_erp"
+
+    # an accountant posts it in BC; BC worked out Rs 1,800 of GST (a wrong GST group): the
+    # next sync finishes the invoice and Tax gets an exception
+    done = posting.finish_from_erp(session, setup.company, "PI-0042", "PPI-0042", Decimal(1800))
+    assert done
+    status = _status(session, invoice_id)
+    assert status.status == "posted" and status.erp_posted_document_no == "PPI-0042"
+    summary = session.execute(
+        text("SELECT summary FROM pay.invoice_exception WHERE id = :e"),
+        {"e": _exception(session, invoice_id, "gst")},
+    ).scalar_one()
+    assert "Rs 1800" in summary
+    assert not posting.finish_from_erp(session, setup.company, "PI-0042", "PPI-0042", None)

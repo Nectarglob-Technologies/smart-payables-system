@@ -177,6 +177,9 @@ function ApprovalPanel({ detail }: { detail: Detail }) {
       <Subtitle2>
         Approval and posting{" "}
         {detail.bc_posted_no && <Badge color="success">Posted in BC: {detail.bc_posted_no}</Badge>}
+        {!detail.bc_posted_no && detail.status === "in_erp" && (
+          <Badge color="informative">Created in BC as {detail.bc_document_no}: to be posted there</Badge>
+        )}
       </Subtitle2>
       {a?.steps.map((st, i) => (
         <Caption1 key={i}>

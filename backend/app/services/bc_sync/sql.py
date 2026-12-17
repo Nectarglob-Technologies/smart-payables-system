@@ -376,6 +376,8 @@ ORDER BY gr.receipt_date, gr.receipt_no
 
 
 # A8: payments read back from BC's posted purchase invoices (vendor ledger).
+COMPANY_OF_CONNECTION = "SELECT id, tenant_id, name FROM pay.company WHERE id = :company_id"
+
 UPDATE_INVOICE_PAYMENT = """
 UPDATE pay.invoice
 SET amount_paid = :amount_paid, payment_status = :payment_status, last_paid_at = :last_paid_at
