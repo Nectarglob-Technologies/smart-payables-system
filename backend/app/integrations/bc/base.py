@@ -24,6 +24,7 @@ class BcEntity(StrEnum):
     VENDORS = "vendors"
     VENDOR_BANK_ACCOUNTS = "vendorBankAccounts"
     ITEMS = "items"
+    LOCATIONS = "locations"  # B3 (connector 1.3): location -> GST state and registration
     ITEM_UNITS_OF_MEASURE = "itemUnitsOfMeasure"  # B2 (connector 1.2): MT = 1000 KG, BOX = 100 PCS
     PURCHASE_ORDERS = "purchaseOrders"
     PURCHASE_ORDER_LINES = "purchaseOrderLines"

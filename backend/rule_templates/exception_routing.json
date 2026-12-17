@@ -129,6 +129,20 @@
             "out_severity": "\"high\""
           },
           {
+            "_id": "r14",
+            "in_exceptionType": "\"po_problem\"",
+            "out_assignedRole": "\"purchase\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
+            "_id": "r15",
+            "in_exceptionType": "\"invoice_date\"",
+            "out_assignedRole": "\"ap_manager\"",
+            "out_slaHours": "48",
+            "out_severity": "\"medium\""
+          },
+          {
             "_id": "r13",
             "in_exceptionType": "",
             "out_assignedRole": "\"ap_manager\"",

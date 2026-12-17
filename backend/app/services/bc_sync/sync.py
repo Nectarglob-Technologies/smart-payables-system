@@ -136,7 +136,8 @@ class BcSync:
 
     def _sync_company_gst_registrations(self, result: StepResult, mode: SyncMode) -> None:
         self._read_local_currency()
-        for record in self._fetch(BcEntity.COMPANY_GST_REGISTRATIONS, mode, result):
+        registrations = self._fetch(BcEntity.COMPANY_GST_REGISTRATIONS, mode, result)
+        for record in registrations:
             row, warnings = mapping.map_company_gst_registration(record)
             result.warnings += warnings
             if row is None:
@@ -148,6 +149,35 @@ class BcSync:
                 result.warnings.append(f"GSTIN {row['gstin']} belongs to another company: skipped")
             else:
                 result.records_written += 1
+        self._sync_locations(result, mode, registrations)
+
+    def _sync_locations(
+        self, result: StepResult, mode: SyncMode, registrations: list[BcRecord]
+    ) -> None:
+        """B3: locations and their GST state (connector 1.3). Older connectors: a warning, and
+        the place-of-supply check is skipped."""
+        try:
+            records = self._fetch(BcEntity.LOCATIONS, mode, result)
+        except Exception as exc:
+            if "404" in str(exc):
+                result.warnings.append(
+                    "locations: not available from BC yet (connector 1.3 adds it): the "
+                    "place-of-supply check is skipped"
+                )
+                return
+            raise
+        gst_states = {
+            mapping.text(r.get("stateCode")).upper(): mapping.text(r.get("gstStateCode"))
+            for r in registrations
+            if r.get("stateCode") and r.get("gstStateCode")
+        }
+        for record in records:
+            row, warnings = mapping.map_location(record, gst_states)
+            result.warnings += warnings
+            if row is None:
+                continue
+            self._exec(q.UPSERT_LOCATION, company_id=self.connection.company_id, **row)
+            result.records_written += 1
 
     def _sync_vendors(self, result: StepResult, mode: SyncMode) -> None:
         for record in self._fetch(BcEntity.VENDORS, mode, result):

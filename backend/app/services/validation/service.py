@@ -12,6 +12,7 @@ import json
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -24,6 +25,7 @@ from app.services import audit
 from app.services.bc_sync.mapping import gstin_problem
 from app.services.exceptions import service as exceptions
 from app.services.exceptions import sql as eq
+from app.services.invoices import normalize as n
 from app.services.invoices.extraction import find_vendor
 from app.services.matching import service as matching
 from app.services.validation import checks
@@ -31,6 +33,11 @@ from app.services.validation import sql as q
 from app.services.validation.checks import Result
 
 CHECKABLE = ("validating", "exception")
+INDIA = timezone(timedelta(hours=5, minutes=30))
+
+
+def today_in_india() -> date:
+    return datetime.now(INDIA).date()
 
 
 def validate_invoice(
@@ -65,9 +72,13 @@ def validate_invoice(
     gstin_info = None
     if invoice.vendor_gstin and not gstin_problem(invoice.vendor_gstin):
         gstin_info = lookup_gstin(session, gst_portal, invoice.vendor_gstin, cache_hours)
-    facts = checks.GstFacts(invoice, lines, vendor, gstin_info, _rates(session, lines))
+    facts = checks.GstFacts(
+        invoice, lines, vendor, gstin_info, _rates(session, lines),
+        _pan_codes(session, company, invoice) if vendor is None else (),
+    )  # fmt: skip
 
     results = checks.gst_checks(facts)
+    results += checks.order_checks(_order_facts(session, company, invoice, vendor))
     results += _duplicate_check(session, company, invoice)
     results += _bank_check(session, company, invoice, vendor)
 
@@ -181,6 +192,42 @@ def _vendor(session: Session, vendor_id: uuid.UUID | None) -> checks.VendorFacts
         row.is_blocked,
         bool(getattr(row, "e_invoice_applicable", False)),
     )
+
+
+def _order_facts(
+    session: Session, company: CompanyContext, invoice: Any, vendor: checks.VendorFacts | None
+) -> checks.OrderFacts:
+    """B3: the POs printed on the invoice, the vendor's open POs and its no-PO setting."""
+    referenced = tuple(dict.fromkeys(n.po_numbers(invoice.po_reference)))
+    pos = {}
+    if referenced:
+        for r in session.execute(
+            text(q.PO_FACTS), {"company_id": company.company_id, "po_nos": list(referenced)}
+        ):
+            pos[str(r.po_no).upper()] = checks.PoFacts(
+                r.po_no, r.vendor_id, r.vendor_no, r.status, r.order_date,
+                frozenset(r.locations or []), frozenset(s.strip() for s in r.states or []),
+            )  # fmt: skip
+    open_pos, no_po = 0, False
+    if vendor is not None:
+        open_pos = int(
+            session.execute(
+                text(q.OPEN_PO_COUNT), {"company_id": company.company_id, "vendor_id": vendor.id}
+            ).scalar_one()
+        )
+        no_po = bool(session.execute(text(q.NO_PO_NEEDED), {"vendor_id": vendor.id}).scalar())
+    return checks.OrderFacts(invoice, vendor, today_in_india(), referenced, pos, open_pos, no_po)
+
+
+def _pan_codes(session: Session, company: CompanyContext, invoice: Any) -> tuple[str, ...]:
+    """B3: vendor not recognised: the BC codes that share the PAN inside its GSTIN."""
+    gstin = invoice.vendor_gstin
+    if not gstin or gstin_problem(gstin):
+        return ()
+    rows = session.execute(
+        text(q.PAN_CODES), {"company_id": company.company_id, "pan": gstin[2:12]}
+    ).all()
+    return tuple(str(r.erp_no) for r in rows)
 
 
 def _rates(session: Session, lines: Sequence[Any]) -> dict[str, list[checks.RateRange]]:
@@ -378,7 +425,10 @@ def _sync_exceptions(
 
 
 # Exception types this validation raises (and may therefore close again by itself).
-_OWNED_BY_VALIDATION = {"gst", "duplicate", "bank_change", "vendor_unknown", "other"}
+_OWNED_BY_VALIDATION = {
+    "gst", "duplicate", "bank_change", "vendor_unknown", "other",
+    "po_problem", "invoice_date",  # B3
+}  # fmt: skip
 
 
 def _rank(severity: str) -> int:

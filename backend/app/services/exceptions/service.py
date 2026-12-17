@@ -9,6 +9,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import text
@@ -21,6 +22,7 @@ from app.rules import engine
 from app.rules.service import decide
 from app.services import audit
 from app.services.bc_sync.mapping import IFSC_RE, bank_fingerprint
+from app.services.exceptions import reasons as rs
 from app.services.exceptions import sql as q
 from app.services.invoices import normalize as n
 from app.services.matching import sql as mq
@@ -83,6 +85,10 @@ def open_exception(
             "sla_hours": r.sla_hours,
         },
     ).scalar_one()
+    session.execute(
+        text(q.INSERT_ASSIGNMENT),
+        {"exception_id": exception_id, "role": r.role, "user_id": None, "by": None, "note": None},
+    )
     return uuid.UUID(str(exception_id))
 
 
@@ -99,17 +105,28 @@ def list_exceptions(
     roles = None
     if scope == "mine" and not user.has_any_role("admin"):
         roles = sorted(user.roles)
-    return list(
-        session.execute(
-            text(q.LIST),
-            {
-                "company_id": user.company.company_id,
-                "open_only": open_only,
-                "roles": roles,
-                "limit": limit,
-            },
-        )
-    )
+    rows = session.execute(
+        text(q.LIST),
+        {
+            "company_id": user.company.company_id,
+            "open_only": open_only,
+            "roles": roles,
+            "limit": limit,
+        },
+    ).all()
+    cache: dict[str, list[rs.Reason]] = {}
+    out = []
+    for r in rows:
+        data = _row(r)
+        if r.resolution_code:
+            if r.exception_type not in cache:
+                cache[r.exception_type] = rs.for_type(
+                    session, user.company.company_id, r.exception_type
+                )
+            data["resolution_label"] = rs.label(r.resolution_code, cache[r.exception_type])
+        data["team_label"] = rs.TEAMS.get(r.assigned_role or "", r.assigned_role)
+        out.append(SimpleNamespace(**data))
+    return out
 
 
 def detail(session: Session, user: CurrentUser, exception_id: uuid.UUID) -> dict[str, Any]:
@@ -132,6 +149,21 @@ def detail(session: Session, user: CurrentUser, exception_id: uuid.UUID) -> dict
         "bank": None,
         "variances": [],
     }
+    # B3: reasons to close with, who held it, and who it can be passed to
+    reason_list = rs.for_type(session, user.company.company_id, exc.exception_type)
+    data["reasons"] = [rs.as_dict(r) for r in reason_list] if data["can_act"] else []
+    data["exception"]["resolution_label"] = rs.label(exc.resolution_code, reason_list)
+    data["exception"]["team_label"] = rs.TEAMS.get(exc.assigned_role or "", exc.assigned_role)
+    data["history"] = _history(session, exc)
+    data["teams"] = [{"role": k, "label": v} for k, v in rs.TEAMS.items() if k in ASSIGNABLE]
+    data["members"] = (
+        [
+            {"id": m.id, "name": m.display_name, "roles": list(m.roles)}
+            for m in session.execute(text(q.TEAM_MEMBERS), {"company_id": user.company.company_id})
+        ]
+        if data["can_act"]
+        else []
+    )
     if exc.exception_type in VARIANCE_ACTIONS:
         run = session.execute(text(mq.CURRENT_RUN), {"invoice_id": exc.invoice_id}).first()
         if run is not None:
@@ -199,6 +231,11 @@ def can_act(user: CurrentUser, exc: Any) -> bool:
 def take(session: Session, user: CurrentUser, exception_id: uuid.UUID) -> None:
     exc = _actionable(session, user, exception_id)
     session.execute(text(q.TAKE), {"exception_id": exception_id, "user_id": user.id})
+    session.execute(
+        text(q.INSERT_ASSIGNMENT),
+        {"exception_id": exc.id, "role": exc.assigned_role, "user_id": user.id, "by": user.id,
+         "note": "Taken"},
+    )  # fmt: skip
     audit.record(session, audit.actor_for(user), "exception.taken", "invoice_exception", exc.id)
 
 
@@ -218,24 +255,106 @@ def close(
     exception_id: uuid.UUID,
     how: Literal["resolved", "waived"],
     note: str | None,
+    reason_code: str | None = None,
 ) -> None:
-    """Resolve = it's been fixed (the check runs again).
-    Waive = accept it as it is (needs a reason)."""
+    """Resolve = it's been fixed (the check runs again). Waive = accept it as it is.
+    B3: a reason from the resolution_reasons list is required (a note too for some)."""
     exc = _actionable(session, user, exception_id)
     if exc.exception_type in ("duplicate", "bank_change", "posting_failed"):
         raise ExceptionError(409, "Use the decision buttons for this exception")
-    if how == "waived" and not (note and note.strip()):
-        raise ExceptionError(422, "Give a reason for waiving")
-    _close(session, exc.id, how, how, note, user.id)
+    if not reason_code:
+        raise ExceptionError(422, "Choose a reason")
+    reason = next(
+        (r for r in rs.for_type(session, user.company.company_id, exc.exception_type)
+         if r.code == reason_code),
+        None,
+    )  # fmt: skip
+    if reason is None:
+        raise ExceptionError(422, f"'{reason_code}' isn't a reason for this exception")
+    if not reason.fits(how):
+        word = "resolving" if how == "resolved" else "waiving"
+        raise ExceptionError(422, f"'{reason.label}' isn't a reason for {word}")
+    if reason.note_required and not (note and note.strip()):
+        raise ExceptionError(422, f"'{reason.label}' needs a note")
+    _close(session, exc.id, how, reason.code, note, user.id)
     audit.record(
         session,
         audit.actor_for(user),
         f"exception.{how}",
         "invoice_exception",
         exc.id,
-        after={"type": exc.exception_type, "note": note},
+        after={"type": exc.exception_type, "reason": reason.code, "note": note},
     )
     after_close(session, user.company, exc.invoice_id, user.id)
+
+
+ASSIGNABLE = ("purchase", "stores", "ap_manager", "ap_clerk", "tax", "vendor_master",
+              "finance_head")  # fmt: skip
+
+
+def reassign(
+    session: Session,
+    user: CurrentUser,
+    exception_id: uuid.UUID,
+    role: str,
+    user_id: uuid.UUID | None,
+    note: str | None,
+) -> None:
+    """B3: pass an exception to another team, or to one person in a team. Its deadline stays;
+    the hand-off is kept for the ageing report ("time per team")."""
+    exc = _actionable(session, user, exception_id)
+    if role not in ASSIGNABLE:
+        raise ExceptionError(422, f"Unknown team '{role}'")
+    name = None
+    if user_id is not None:
+        member = session.execute(
+            text(q.USER_IN_ROLE),
+            {"user_id": user_id, "company_id": user.company.company_id, "role": role},
+        ).first()
+        if member is None:
+            raise ExceptionError(422, f"That person isn't in the {rs.TEAMS[role]} team")
+        name = member.display_name
+    if role == exc.assigned_role and user_id == exc.assigned_user_id:
+        raise ExceptionError(409, "It's already with them")
+    session.execute(text(q.REASSIGN), {"role": role, "user_id": user_id, "exception_id": exc.id})
+    session.execute(
+        text(q.INSERT_ASSIGNMENT),
+        {"exception_id": exc.id, "role": role, "user_id": user_id, "by": user.id,
+         "note": (note or "").strip()[:500] or None},
+    )  # fmt: skip
+    who = f"{name}, {rs.TEAMS[role]}" if name else rs.TEAMS[role]
+    body = f"Passed to {who}" + (f": {note.strip()}" if note and note.strip() else "")
+    session.execute(
+        text(q.INSERT_COMMENT), {"exception_id": exc.id, "user_id": user.id, "body": body}
+    )
+    audit.record(
+        session,
+        audit.actor_for(user),
+        "exception.reassigned",
+        "invoice_exception",
+        exc.id,
+        before={"role": exc.assigned_role, "user_id": exc.assigned_user_id},
+        after={"role": role, "user_id": user_id, "note": note},
+    )
+
+
+def _history(session: Session, exc: Any) -> list[dict[str, Any]]:
+    """Who held it, from when, for how long (hours)."""
+    from datetime import UTC, datetime
+
+    rows = session.execute(text(q.ASSIGNMENTS), {"exception_id": exc.id}).all()
+    end_all = exc.resolved_at or datetime.now(UTC)
+    out = []
+    for i, r in enumerate(rows):
+        end = rows[i + 1].from_at if i + 1 < len(rows) else end_all
+        out.append(
+            _row(r)
+            | {
+                "team_label": rs.TEAMS.get(r.assigned_role or "", r.assigned_role),
+                "hours": round((end - r.from_at).total_seconds() / 3600, 1),
+            }
+        )
+    return out
 
 
 def reject_invoice(

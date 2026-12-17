@@ -103,6 +103,11 @@ class VendorOut(BaseModel):
     msme_activity: str | None = None
     udyam_no: str | None = None
     payment_terms_days: int | None = None
+    no_po_needed: bool = False  # B3: may bill without a PO (set in our app)
+
+
+class NoPoIn(BaseModel):
+    no_po_needed: bool
 
 
 class OrderLineOut(BaseModel):
@@ -242,9 +247,39 @@ def vendors(session: SessionDep, connection: ConnectionDep) -> list[VendorOut]:
             msme_activity=r.msme_activity,
             udyam_no=r.udyam_no,
             payment_terms_days=r.payment_terms_days,
+            no_po_needed=bool(getattr(r, "no_po_needed", False)),
         )
         for r in rows
     ]
+
+
+@router.put("/vendors/{erp_no}/no-po")
+def set_no_po_needed(
+    erp_no: str,
+    body: NoPoIn,
+    session: SessionDep,
+    connection: ConnectionDep,
+    user: Annotated[CurrentUser, Depends(require_roles("vendor_master", "ap_manager"))],
+) -> dict[str, Any]:
+    """B3: this vendor may bill without a PO (electricity, rent ...): the "no PO" check passes.
+    Kept in our database; the BC sync never changes it."""
+    row = session.execute(
+        text(q.SET_NO_PO_NEEDED),
+        {"value": body.no_po_needed, "company_id": connection.company_id, "erp_no": erp_no},
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Vendor {erp_no} not found")
+    audit.record(
+        session,
+        audit.actor_for(user),
+        "vendor.no_po_needed",
+        "vendor",
+        row.id,
+        after={"vendor": erp_no, "no_po_needed": body.no_po_needed},
+    )
+    session.commit()
+    return {"ok": True, "message": f"{erp_no}: " + ("may bill without a PO" if body.no_po_needed
+                                                    else "needs a PO")}  # fmt: skip
 
 
 @router.get("/purchase-orders", response_model=list[OrderOut])

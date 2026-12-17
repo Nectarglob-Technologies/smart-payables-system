@@ -40,7 +40,9 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | List (mine / my team / all) | `GET /exceptions?scope=…` |
 | Detail | `GET /exceptions/{id}` |
 | Take it, comment | `POST /exceptions/{id}/take`, `/comments` |
-| Resolve, waive | `POST /exceptions/{id}/resolve`, `/waive` |
+| Resolve, waive (B3: `{"reason_code": "PO_RAISED", "note": …}`; the reasons are in the detail's `reasons`) | `POST /exceptions/{id}/resolve`, `/waive` |
+| Pass on to a team or person (B3) | `POST /exceptions/{id}/reassign` `{"role": "stores", "user_id": null, "note": …}` |
+| Ageing: open, or closed in the last N days (B3) | `GET /exceptions-ageing?status=open\|closed&days=90`, CSV: `GET /exceptions-ageing.csv?…` |
 | Reject the invoice | `POST /exceptions/{id}/reject-invoice` |
 | Duplicate: is / isn't | `POST /exceptions/{id}/duplicate-decision` |
 | Bank change: verify (penny drop), decide | `POST /exceptions/{id}/bank-verify`, `/bank-decision` |
@@ -74,6 +76,7 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | Sync now (waits) / in the background | `POST /bc/sync?mode=delta\|full`, `POST /bc/sync-job` |
 | Sync history | `GET /bc/sync-runs` |
 | Vendors, purchase orders | `GET /vendors`, `GET /purchase-orders` |
+| Vendor may bill without a PO (B3) | `PUT /vendors/{erp_no}/no-po` `{"no_po_needed": true}` |
 
 ## Platform
 

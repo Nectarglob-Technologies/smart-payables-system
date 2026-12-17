@@ -136,6 +136,29 @@ def map_company_gst_registration(record: BcRecord) -> Mapped:
     }, []
 
 
+def map_location(record: BcRecord, gst_states: dict[str, str]) -> Mapped:
+    """B3: a BC location and its GST state: from its GSTIN, else from BC's state code via our
+    GST registrations (MH -> 27). Empty when BC has neither (not India, or not set up)."""
+    code = text(record.get("code")).upper()
+    if not code:
+        return None, []
+    gstin = text(record.get("gstRegistrationNo")).upper() or None
+    state = text(record.get("stateCode")).upper() or None
+    gst_state = None
+    if gstin and not gstin_problem(gstin):
+        gst_state = gstin[:2]
+    elif state:
+        gst_state = gst_states.get(state)
+    return {
+        "code": code,
+        "name": optional_text(record.get("name")),
+        "state_code": state,
+        "gst_state_code": gst_state,
+        "gst_registration_no": gstin,
+        "erp_modified_at": bc_datetime(record.get("lastModifiedDateTime")),
+    }, []
+
+
 def map_vendor(record: BcRecord) -> Mapped:
     warnings: list[str] = []
     number = text(record.get("number"))

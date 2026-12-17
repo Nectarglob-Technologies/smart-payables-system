@@ -75,7 +75,7 @@ export default function App() {
         {tab === "msme" && <MsmePanel />}
         {tab === "health" && <HealthPanel />}
         {tab === "sync" && <BcSyncPanel />}
-        {tab === "vendors" && <VendorsPanel />}
+        {tab === "vendors" && <VendorsPanel me={me} />}
         {tab === "orders" && <OrdersPanel />}
         {tab === "jobs" && <JobsPanel me={me} />}
         {tab === "activity" && canSeeActivity && <ActivityPanel />}

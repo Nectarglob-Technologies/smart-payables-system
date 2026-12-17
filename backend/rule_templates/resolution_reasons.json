@@ -1,0 +1,318 @@
+{
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "table",
+      "type": "decisionTableNode",
+      "name": "Resolution reasons",
+      "position": {
+        "x": 360,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "collect",
+        "inputs": [
+          {
+            "id": "in_exceptionType",
+            "name": "Exception type",
+            "field": "exceptionType"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out_code",
+            "name": "Code",
+            "field": "code"
+          },
+          {
+            "id": "out_label",
+            "name": "Reason",
+            "field": "label"
+          },
+          {
+            "id": "out_team",
+            "name": "Team",
+            "field": "team"
+          },
+          {
+            "id": "out_closeAs",
+            "name": "Close as (resolved / waived / either)",
+            "field": "closeAs"
+          },
+          {
+            "id": "out_noteRequired",
+            "name": "Note required",
+            "field": "noteRequired"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "in_exceptionType": "\"gst\"",
+            "out_code": "\"GST_INVOICE_CORRECTED\"",
+            "out_label": "\"Vendor sent a corrected invoice\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r2",
+            "in_exceptionType": "\"gst\"",
+            "out_code": "\"GST_BC_CORRECTED\"",
+            "out_label": "\"GSTIN or GST setup corrected in BC\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r3",
+            "in_exceptionType": "\"gst\"",
+            "out_code": "\"GST_PLACE_CONFIRMED\"",
+            "out_label": "\"Place of supply confirmed correct\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r4",
+            "in_exceptionType": "\"gst\"",
+            "out_code": "\"GST_RATE_CONFIRMED\"",
+            "out_label": "\"GST rate confirmed correct\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r5",
+            "in_exceptionType": "\"gst\",\"itc_risk\"",
+            "out_code": "\"GST_CREDIT_NOT_CLAIMED\"",
+            "out_label": "\"Accepted: the GST credit won't be claimed\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r6",
+            "in_exceptionType": "\"itc_risk\"",
+            "out_code": "\"ITC_VENDOR_FILED\"",
+            "out_label": "\"Vendor has filed the invoice (GSTR-1)\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r7",
+            "in_exceptionType": "\"po_problem\"",
+            "out_code": "\"PO_RAISED\"",
+            "out_label": "\"PO raised or corrected in BC\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r8",
+            "in_exceptionType": "\"po_problem\"",
+            "out_code": "\"PO_REOPENED\"",
+            "out_label": "\"PO reopened in BC\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r9",
+            "in_exceptionType": "\"po_problem\"",
+            "out_code": "\"PO_AFTER_INVOICE_OK\"",
+            "out_label": "\"Order raised after the invoice: approved\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "true"
+          },
+          {
+            "_id": "r10",
+            "in_exceptionType": "\"po_problem\"",
+            "out_code": "\"NO_PO_APPROVED\"",
+            "out_label": "\"Approved without a PO\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "true"
+          },
+          {
+            "_id": "r11",
+            "in_exceptionType": "\"invoice_date\"",
+            "out_code": "\"DATE_CORRECTED\"",
+            "out_label": "\"Date corrected on the invoice\"",
+            "out_team": "\"ap_manager\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r12",
+            "in_exceptionType": "\"invoice_date\"",
+            "out_code": "\"DATE_CONFIRMED\"",
+            "out_label": "\"Date confirmed with the vendor\"",
+            "out_team": "\"ap_manager\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r13",
+            "in_exceptionType": "\"price_variance\"",
+            "out_code": "\"PO_PRICE_AMENDED\"",
+            "out_label": "\"PO price amended in BC\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r14",
+            "in_exceptionType": "\"price_variance\"",
+            "out_code": "\"PRICE_ACCEPTED\"",
+            "out_label": "\"Higher price accepted\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r15",
+            "in_exceptionType": "\"price_variance\",\"quantity_variance\"",
+            "out_code": "\"SMALL_DIFFERENCE\"",
+            "out_label": "\"Small difference written off\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r16",
+            "in_exceptionType": "\"quantity_variance\",\"missing_receipt\"",
+            "out_code": "\"GOODS_RECEIVED\"",
+            "out_label": "\"Goods received (GRN posted in BC)\"",
+            "out_team": "\"stores\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r17",
+            "in_exceptionType": "\"quantity_variance\"",
+            "out_code": "\"SUPPLY_ACCEPTED\"",
+            "out_label": "\"Short or excess supply accepted\"",
+            "out_team": "\"stores\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r18",
+            "in_exceptionType": "\"missing_po\"",
+            "out_code": "\"PO_LINE_ADDED\"",
+            "out_label": "\"PO line added in BC\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r19",
+            "in_exceptionType": "\"missing_po\"",
+            "out_code": "\"CHARGE_ACCEPTED\"",
+            "out_label": "\"Accepted without a PO line\"",
+            "out_team": "\"purchase\"",
+            "out_closeAs": "\"waived\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r20",
+            "in_exceptionType": "\"vendor_unknown\"",
+            "out_code": "\"VENDOR_CREATED\"",
+            "out_label": "\"Vendor created or updated in BC\"",
+            "out_team": "\"vendor_master\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r21",
+            "in_exceptionType": "\"vendor_unknown\"",
+            "out_code": "\"VENDOR_CODE_CHOSEN\"",
+            "out_label": "\"Vendor code chosen on the invoice\"",
+            "out_team": "\"vendor_master\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r22",
+            "in_exceptionType": "\"other\"",
+            "out_code": "\"VENDOR_UNBLOCKED\"",
+            "out_label": "\"Vendor unblocked in BC\"",
+            "out_team": "\"ap_manager\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r23",
+            "in_exceptionType": "\"other\"",
+            "out_code": "\"AMOUNTS_CORRECTED\"",
+            "out_label": "\"Amounts corrected on the invoice\"",
+            "out_team": "\"ap_manager\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r24",
+            "in_exceptionType": "\"low_confidence\"",
+            "out_code": "\"VALUES_CHECKED\"",
+            "out_label": "\"Values checked and corrected\"",
+            "out_team": "\"ap_clerk\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r25",
+            "in_exceptionType": "\"msme_due\"",
+            "out_code": "\"MSME_PAID\"",
+            "out_label": "\"Paid (payment made in BC)\"",
+            "out_team": "\"finance_head\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r26",
+            "in_exceptionType": "",
+            "out_code": "\"OTHER\"",
+            "out_label": "\"Other (explain in the note)\"",
+            "out_team": "\"\"",
+            "out_closeAs": "\"\"",
+            "out_noteRequired": "true"
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 760,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "table",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "table",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}

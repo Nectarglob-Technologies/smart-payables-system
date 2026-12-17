@@ -26,6 +26,7 @@ _KEYS: dict[BcEntity, tuple[str, ...]] = {
     BcEntity.VENDOR_BANK_ACCOUNTS: ("vendorNumber", "code"),
     BcEntity.ITEMS: ("number",),
     BcEntity.ITEM_UNITS_OF_MEASURE: ("itemNumber", "code"),
+    BcEntity.LOCATIONS: ("code",),
     BcEntity.PURCHASE_ORDERS: ("number",),
     BcEntity.PURCHASE_ORDER_LINES: ("documentNumber", "lineNo"),
     BcEntity.PURCHASE_RECEIPTS: ("number",),
@@ -47,6 +48,14 @@ def _d(value: str) -> Decimal:
 
 
 # ---------------------------------------------------------------- the scenario data
+
+# B3: our locations and the GST registration each one uses (place-of-supply check)
+LOCATIONS = [
+    ("PUNE", "Pune plant", "MH", "27AABCS1234K1ZG"),
+    ("BLR", "Bengaluru office", "KA", "29AABCS1234K1ZC"),
+]
+# Orders delivered somewhere else than Pune: D's IT support is for the Bengaluru office
+ORDER_LOCATION = {"PO-1004": "BLR"}
 
 COMPANY_GSTINS = [("27AABCS1234K1ZG", "MH", "Pune (main)"), ("29AABCS1234K1ZC", "KA", "Bengaluru")]
 
@@ -548,6 +557,11 @@ class FakeBcClient:
                     "description": description,
                 },
             )
+        for code, name, state, gstin in LOCATIONS:
+            self.add(
+                e.LOCATIONS,
+                {"code": code, "name": name, "stateCode": state, "gstRegistrationNo": gstin},
+            )
         for number, name, state, pan, gstin, email in VENDORS:
             category, udyam, activity, agreement, days = VENDOR_MSME.get(
                 number, ("", "", "", False, PAYMENT_TERMS.get(number, 30))
@@ -635,6 +649,7 @@ class FakeBcClient:
                     "gstGroupCode": item["gstGroupCode"] if item else "SP-S18",
                     "expectedReceiptDate": order_date,
                     **_LINE_DIMENSIONS,
+                    "locationCode": ORDER_LOCATION.get(number, _LINE_DIMENSIONS["locationCode"]),
                 }
                 self.add(e.PURCHASE_ORDER_LINES, record)
                 order_lines[(number, 10000 * index)] = record
@@ -667,6 +682,7 @@ class FakeBcClient:
                         "quantityInvoiced": _d(invoiced),
                         "directUnitCost": po_line["directUnitCost"],
                         **_LINE_DIMENSIONS,
+                        "locationCode": po_line["locationCode"],
                     },
                 )
 

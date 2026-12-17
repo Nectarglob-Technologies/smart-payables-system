@@ -39,7 +39,8 @@ def decision(rows: list[dict[str, str]], inputs: list[str], outputs: list[str]) 
 @pytest.mark.parametrize("rule_key", RULE_KEYS)
 def test_templates_are_valid_single_tables(rule_key: str) -> None:
     table = engine.decision_table(load_template(rule_key))
-    assert table["hitPolicy"] == "first"
+    # resolution_reasons lists every reason of a type (B3); the others pick one row
+    assert table["hitPolicy"] == ("collect" if rule_key == "resolution_reasons" else "first")
     assert table["inputs"] and table["outputs"] and table["rules"]
 
 

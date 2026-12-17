@@ -71,6 +71,7 @@ class GstFacts:
     vendor: VendorFacts | None
     gstin_info: GstinInfo | None  # GST portal answer for the invoice's vendor GSTIN
     rates: dict[str, list[RateRange]] = field(default_factory=dict)  # HSN/SAC -> rates
+    pan_codes: tuple[str, ...] = ()  # B3: vendor unknown, but these BC codes share its PAN
 
 
 # ------------------------------------------------------------------ GST
@@ -86,6 +87,17 @@ def gst_checks(f: GstFacts) -> list[Result]:
 
 def _vendor_checks(f: GstFacts) -> list[Result]:
     if f.vendor is None:
+        if len(f.pan_codes) > 1:  # B3: a person chooses which of the codes
+            return [
+                failed(
+                    "vendor_known",
+                    f"The vendor's PAN is on {len(f.pan_codes)} vendor codes in BC "
+                    f"({', '.join(f.pan_codes)}): choose the right one",
+                    "vendor_unknown",
+                    "medium",
+                    codes=list(f.pan_codes),
+                )
+            ]
         return [
             failed(
                 "vendor_known", "Vendor is not one of our BC vendors", "vendor_unknown", "medium"
@@ -357,6 +369,176 @@ def _irn_check(f: GstFacts) -> Result:
 
 
 # ------------------------------------------------------------------ duplicates
+
+
+# ------------------------------------------------------------------ PO, dates, place (B3)
+
+MAX_AGE_DAYS = 180  # older invoices get a warning
+ITC_WARN_DAYS = 30  # warn this long before the GST credit deadline
+CLOSED_PO = ("closed", "cancelled")
+
+
+@dataclass(frozen=True)
+class PoFacts:
+    po_no: str
+    vendor_id: uuid.UUID
+    vendor_no: str
+    status: str
+    order_date: date
+    locations: frozenset[str] = frozenset()  # location codes on its lines
+    states: frozenset[str] = frozenset()  # their GST states (27, 29 ...), where known
+
+
+@dataclass(frozen=True)
+class OrderFacts:
+    invoice: Any  # pay.invoice row
+    vendor: VendorFacts | None
+    today: date
+    referenced: tuple[str, ...] = ()  # PO numbers printed on the invoice
+    pos: dict[str, PoFacts] = field(default_factory=dict)  # those found in BC
+    open_pos: int = 0  # the vendor's open POs
+    no_po_needed: bool = False  # set on the vendor in our app
+    max_age_days: int = MAX_AGE_DAYS
+
+
+def order_checks(f: OrderFacts) -> list[Result]:
+    return [*_po_checks(f), *_date_checks(f), _itc_deadline_check(f), _place_check(f)]
+
+
+def _po_checks(f: OrderFacts) -> list[Result]:
+    if f.vendor is None:
+        return [skipped("po", "Vendor unknown: PO not checked")]
+    if f.no_po_needed:
+        return [passed("po", f"{f.vendor.erp_no} may bill without a PO (set on the vendor)")]
+    if not f.referenced:
+        if f.open_pos == 0:
+            return [
+                failed(
+                    "po",
+                    f"No PO on the invoice, and {f.vendor.erp_no} has no open PO in BC",
+                    "po_problem",
+                    "medium",
+                )
+            ]
+        return [
+            passed(
+                "po",
+                f"No PO number printed: matched against the vendor's {f.open_pos} open PO(s)",
+            )
+        ]
+    out = []
+    for po_no in f.referenced:
+        po = f.pos.get(po_no)
+        if po is None:
+            out.append(failed("po", f"{po_no} is not a PO in BC", "po_problem", "medium"))
+        elif po.vendor_id != f.vendor.id:
+            out.append(
+                failed(
+                    "po",
+                    f"{po_no} is vendor {po.vendor_no}'s PO, not {f.vendor.erp_no}'s",
+                    "po_problem",
+                    "medium",
+                )
+            )
+        elif po.status in CLOSED_PO:
+            out.append(failed("po", f"{po_no} is {po.status} in BC", "po_problem", "medium"))
+    if not out:
+        out.append(passed("po", f"{', '.join(f.referenced)}: open, this vendor's"))
+    return out
+
+
+def _date_checks(f: OrderFacts) -> list[Result]:
+    on = f.invoice.invoice_date
+    if on is None:
+        return [skipped("invoice_date", "No invoice date")]
+    out = []
+    if on > f.today:
+        out.append(
+            failed(
+                "invoice_date",
+                f"Invoice date {on:%d-%m-%Y} is in the future",
+                "invoice_date",
+                "medium",
+            )
+        )
+    elif (f.today - on).days > f.max_age_days:
+        out.append(
+            warned(
+                "invoice_age",
+                f"Invoice is {(f.today - on).days} days old (over {f.max_age_days})",
+            )
+        )
+    for po_no in f.referenced:
+        po = f.pos.get(po_no)
+        if po is not None and on < po.order_date:
+            out.append(
+                failed(
+                    "po_date",
+                    f"Invoice dated {on:%d-%m-%Y} is before {po_no}'s date "
+                    f"{po.order_date:%d-%m-%Y}: the order was raised after the invoice",
+                    "po_problem",
+                    "medium",
+                )
+            )
+    return out or [passed("invoice_date", f"Invoice date {on:%d-%m-%Y}")]
+
+
+def itc_deadline(on: date) -> date:
+    """Last day to claim the GST credit (section 16(4)): 30 November after the end of the
+    invoice's financial year. 15-11-2026 (FY 2026-27) -> 30-11-2027."""
+    year = on.year if on.month >= 4 else on.year - 1
+    return date(year + 1, 11, 30)
+
+
+def _itc_deadline_check(f: OrderFacts) -> Result:
+    inv = f.invoice
+    tax = sum((Decimal(getattr(inv, k, 0) or 0) for k in ("cgst_amount", "sgst_amount",
+                                                          "igst_amount")), Decimal(0))  # fmt: skip
+    if inv.invoice_date is None or tax == 0:
+        return skipped("itc_deadline", "No GST on the invoice")
+    last = itc_deadline(inv.invoice_date)
+    if f.today > last:
+        return failed(
+            "itc_deadline",
+            f"The GST credit on this invoice could only be claimed until {last:%d-%m-%Y}: "
+            f"it can be paid, but the GST of Rs {tax} can't be claimed",
+            "gst",
+            "high",
+            deadline=last,
+        )
+    if (last - f.today).days <= ITC_WARN_DAYS:
+        return warned("itc_deadline", f"Claim the GST credit before {last:%d-%m-%Y}")
+    return passed("itc_deadline", f"GST credit can be claimed until {last:%d-%m-%Y}")
+
+
+def _place_check(f: OrderFacts) -> Result:
+    """Goods delivered to a location in one state must be billed to our GSTIN of that state
+    (and the place of supply printed must be that state), else the GST credit is at risk."""
+    pos = [f.pos[n] for n in f.referenced if n in f.pos]
+    states = frozenset().union(*(p.states for p in pos)) if pos else frozenset()
+    if not states:
+        return skipped("place_of_supply", "No PO location with a known GST state")
+    where = ", ".join(sorted(frozenset().union(*(p.locations for p in pos))))
+    named = "/".join(sorted(states))
+    inv = f.invoice
+    buyer = inv.buyer_gstin[:2] if inv.buyer_gstin and not gstin_problem(inv.buyer_gstin) else None
+    problems = []
+    if buyer and buyer not in states:
+        problems.append(
+            f"billed to our GSTIN {inv.buyer_gstin} (state {buyer}), but the PO delivers to "
+            f"{where} (state {named})"
+        )
+    place = inv.place_of_supply_state
+    if place and place not in states:
+        problems.append(f"place of supply on the invoice is {place}, delivery is to state {named}")
+    if problems:
+        return failed(
+            "place_of_supply",
+            "Place of supply: " + "; ".join(problems) + ": GST credit at risk",
+            "gst",
+            "high",
+        )
+    return passed("place_of_supply", f"Billed to the GSTIN of the delivery state ({named})")
 
 
 @dataclass(frozen=True)

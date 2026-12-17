@@ -9,6 +9,49 @@ VALUES (:company_id, :invoice_id, :exception_type, :source_table, :source_id, :s
 RETURNING id
 """
 
+# B3: who holds an exception from when (every hand-off), for ageing "time per team"
+INSERT_ASSIGNMENT = """
+INSERT INTO pay.exception_assignment
+    (exception_id, assigned_role, assigned_user_id, assigned_by, note)
+VALUES (:exception_id, :role, :user_id, :by, :note)
+"""
+
+REASSIGN = """
+UPDATE pay.invoice_exception
+SET assigned_role = :role, assigned_user_id = :user_id, updated_at = now(),
+    status = CASE WHEN CAST(:user_id AS uuid) IS NULL AND status = 'in_progress' THEN 'open'
+                  ELSE status END
+WHERE id = :exception_id AND status IN ('open', 'in_progress', 'waiting_vendor')
+RETURNING id
+"""
+
+ASSIGNMENTS = """
+SELECT a.assigned_role, a.from_at, a.note, u.display_name AS user_name,
+       b.display_name AS by_name
+FROM pay.exception_assignment a
+LEFT JOIN pay.app_user u ON u.id = a.assigned_user_id
+LEFT JOIN pay.app_user b ON b.id = a.assigned_by
+WHERE a.exception_id = :exception_id
+ORDER BY a.from_at
+"""
+
+USER_IN_ROLE = """
+SELECT u.id, u.display_name FROM pay.app_user u
+JOIN pay.user_company_role r ON r.user_id = u.id AND r.company_id = :company_id
+WHERE u.id = :user_id AND u.is_active AND r.role IN (:role, 'admin')
+LIMIT 1
+"""
+
+# People who can hold an exception, per team (for the "assign to" list)
+TEAM_MEMBERS = """
+SELECT u.id, u.display_name, array_agg(r.role ORDER BY r.role) AS roles
+FROM pay.app_user u
+JOIN pay.user_company_role r ON r.user_id = u.id AND r.company_id = :company_id
+WHERE u.is_active
+GROUP BY u.id
+ORDER BY u.display_name
+"""
+
 OPEN_FOR_INVOICE = """
 SELECT * FROM pay.invoice_exception
 WHERE invoice_id = :invoice_id AND status IN ('open', 'in_progress', 'waiting_vendor')
@@ -177,4 +220,29 @@ UPDATE pay.invoice SET status = :status WHERE id = :invoice_id AND company_id = 
 
 CLEAR_PAYMENT_HOLD = """
 UPDATE pay.invoice SET payment_hold = false, payment_hold_reason = NULL WHERE id = :invoice_id
+"""
+
+# ------------------------------------------------------------------ ageing (B3)
+
+AGEING_ROWS = """
+SELECT e.id, e.invoice_id, e.exception_type, e.severity, e.status, e.summary, e.assigned_role,
+       e.sla_due_at, e.created_at, e.resolved_at, e.resolution_code, e.resolution_note,
+       e.escalation_level, u.display_name AS assigned_user_name,
+       i.invoice_no, i.invoice_date, i.grand_total,
+       COALESCE(v.name, i.vendor_name_printed) AS vendor_name, v.erp_no AS vendor_no
+FROM pay.invoice_exception e
+JOIN pay.invoice i ON i.id = e.invoice_id
+LEFT JOIN pay.vendor v ON v.id = i.vendor_id
+LEFT JOIN pay.app_user u ON u.id = e.assigned_user_id
+WHERE e.company_id = :company_id
+  AND ((CAST(:closed AS boolean) = false AND e.status IN ('open', 'in_progress', 'waiting_vendor'))
+       OR (CAST(:closed AS boolean) AND e.status IN ('resolved', 'waived')
+           AND e.resolved_at >= now() - make_interval(days => :days)))
+ORDER BY e.created_at
+"""
+
+AGEING_ASSIGNMENTS = """
+SELECT exception_id, assigned_role, from_at FROM pay.exception_assignment
+WHERE exception_id = ANY(CAST(:ids AS uuid[]))
+ORDER BY exception_id, from_at
 """

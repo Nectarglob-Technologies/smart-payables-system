@@ -76,7 +76,9 @@ the AI (`AI_PROVIDER=fake` for now), then review, correct and submit.
 ## Validation and exceptions
 
 See `docs\validation.md`. Submitted invoices are checked automatically (GST, duplicates,
-bank change); problems become exceptions on the Exceptions tab for the right team.
+bank change); problems become exceptions on the Exceptions tab for the right team. B3 adds
+PO, date, GST-credit-deadline and place-of-supply checks, reason codes for closing, passing an
+exception on, and the **Ageing** view (needs BC connector 1.3.0.0 for locations).
 
 ## Matching
 

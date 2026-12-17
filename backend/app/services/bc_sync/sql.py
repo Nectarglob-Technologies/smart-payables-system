@@ -181,6 +181,20 @@ WHERE vendor_id = :vendor_id AND erp_id = :erp_id AND id <> :keep_id AND is_acti
 RETURNING account_last4
 """
 
+UPSERT_LOCATION = """
+INSERT INTO pay.location (company_id, code, name, state_code, gst_state_code,
+                          gst_registration_no, erp_modified_at, synced_at)
+VALUES (:company_id, :code, :name, :state_code, :gst_state_code, :gst_registration_no,
+        :erp_modified_at, now())
+ON CONFLICT (company_id, code) DO UPDATE SET
+    name = EXCLUDED.name,
+    state_code = EXCLUDED.state_code,
+    gst_state_code = EXCLUDED.gst_state_code,
+    gst_registration_no = EXCLUDED.gst_registration_no,
+    erp_modified_at = EXCLUDED.erp_modified_at,
+    synced_at = now()
+"""
+
 UPSERT_ITEM_UNIT = """
 INSERT INTO pay.item_unit_of_measure (item_id, uom_code, qty_per_base, erp_modified_at, synced_at)
 VALUES (:item_id, :uom_code, :qty_per_base, :erp_modified_at, now())
@@ -304,7 +318,7 @@ RETURNING (xmax = 0) AS inserted
 
 LIST_VENDORS = """
 SELECT v.erp_no, v.name, v.pan, v.is_blocked, g.gstin, b.account_last4, b.ifsc, v.synced_at,
-       v.msme_category, v.msme_activity, v.udyam_no, v.payment_terms_days
+       v.msme_category, v.msme_activity, v.udyam_no, v.payment_terms_days, v.no_po_needed
 FROM pay.vendor v
 LEFT JOIN pay.vendor_gstin g ON g.vendor_id = v.id AND g.is_primary
 LEFT JOIN LATERAL (
@@ -314,6 +328,12 @@ LEFT JOIN LATERAL (
 ) b ON true
 WHERE v.company_id = :company_id
 ORDER BY v.erp_no
+"""
+
+SET_NO_PO_NEEDED = """
+UPDATE pay.vendor SET no_po_needed = :value
+WHERE company_id = :company_id AND erp_no = :erp_no
+RETURNING id
 """
 
 LIST_ORDERS = """

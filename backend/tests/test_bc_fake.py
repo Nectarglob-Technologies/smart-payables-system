@@ -19,6 +19,7 @@ def test_counts_match_docs() -> None:
         BcEntity.VENDOR_BANK_ACCOUNTS: 5,
         BcEntity.ITEMS: 6,
         BcEntity.ITEM_UNITS_OF_MEASURE: 9,  # each item's base unit + MT, BOX, BOX (B2)
+        BcEntity.LOCATIONS: 2,  # PUNE, BLR (B3)
         BcEntity.PURCHASE_ORDERS: 10,
         BcEntity.PURCHASE_ORDER_LINES: 12,
         BcEntity.PURCHASE_RECEIPTS: 10,

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  Checkbox,
   MessageBar,
   MessageBarBody,
   Table,
@@ -9,7 +10,7 @@ import {
   TableHeaderCell,
   TableRow,
 } from "@fluentui/react-components";
-import { ApiError, formatDateTime, getJson } from "./api";
+import { ApiError, formatDateTime, getJson, hasRole, Me, putJson } from "./api";
 
 interface Vendor {
   erp_no: string;
@@ -24,17 +25,25 @@ interface Vendor {
   msme_activity: string | null;
   udyam_no: string | null;
   payment_terms_days: number | null;
+  no_po_needed?: boolean; // B3
 }
 
-export default function VendorsPanel() {
+export default function VendorsPanel({ me }: { me?: Me | null }) {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const canSet = hasRole(me ?? null, "vendor_master", "ap_manager");
 
-  useEffect(() => {
+  const load = useCallback(() => {
     getJson<Vendor[]>("/api/v1/vendors")
       .then(setVendors)
       .catch((e: ApiError) => setError(e.message));
   }, []);
+  useEffect(load, [load]);
+
+  const setNoPo = (v: Vendor, value: boolean) =>
+    putJson(`/api/v1/vendors/${encodeURIComponent(v.erp_no)}/no-po`, { no_po_needed: value })
+      .catch((e: ApiError) => setError(e.message))
+      .finally(load);
 
   if (error) {
     return (
@@ -57,6 +66,7 @@ export default function VendorsPanel() {
           <TableHeaderCell>MSME</TableHeaderCell>
           <TableHeaderCell>Terms</TableHeaderCell>
           <TableHeaderCell>Blocked</TableHeaderCell>
+          <TableHeaderCell>Bills without PO</TableHeaderCell>
           <TableHeaderCell>Synced</TableHeaderCell>
         </TableRow>
       </TableHeader>
@@ -74,6 +84,14 @@ export default function VendorsPanel() {
             </TableCell>
             <TableCell>{v.payment_terms_days ? `${v.payment_terms_days} days` : "—"}</TableCell>
             <TableCell>{v.is_blocked ? "Yes" : "No"}</TableCell>
+            <TableCell>
+              <Checkbox
+                checked={!!v.no_po_needed}
+                disabled={!canSet}
+                title="Electricity, rent ...: the 'no PO' check passes for this vendor"
+                onChange={(_, d) => setNoPo(v, !!d.checked)}
+              />
+            </TableCell>
             <TableCell>{formatDateTime(v.synced_at)}</TableCell>
           </TableRow>
         ))}

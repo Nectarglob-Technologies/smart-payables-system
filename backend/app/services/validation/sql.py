@@ -4,6 +4,33 @@ GET_INVOICE = """
 SELECT * FROM pay.invoice WHERE id = :invoice_id AND company_id = :company_id
 """
 
+# B3: the POs printed on the invoice, with their lines' locations and GST states
+PO_FACTS = """
+SELECT po.po_no, po.vendor_id, v.erp_no AS vendor_no, po.status, po.order_date,
+       COALESCE(array_agg(DISTINCT pl.location_code) FILTER (WHERE pl.location_code IS NOT NULL),
+                CAST('{}' AS text[])) AS locations,
+       COALESCE(array_agg(DISTINCT CAST(l.gst_state_code AS text))
+                    FILTER (WHERE l.gst_state_code IS NOT NULL),
+                CAST('{}' AS text[])) AS states
+FROM pay.purchase_order po
+JOIN pay.vendor v ON v.id = po.vendor_id
+LEFT JOIN pay.purchase_order_line pl ON pl.purchase_order_id = po.id
+LEFT JOIN pay.location l ON l.company_id = po.company_id AND l.code = pl.location_code
+WHERE po.company_id = :company_id AND upper(po.po_no) = ANY(CAST(:po_nos AS text[]))
+GROUP BY po.id, v.erp_no
+"""
+
+OPEN_PO_COUNT = """
+SELECT count(*) FROM pay.purchase_order
+WHERE company_id = :company_id AND vendor_id = :vendor_id AND status IN ('open', 'released')
+"""
+
+NO_PO_NEEDED = "SELECT no_po_needed FROM pay.vendor WHERE id = :vendor_id"
+
+PAN_CODES = """
+SELECT erp_no FROM pay.vendor WHERE company_id = :company_id AND pan = :pan ORDER BY erp_no
+"""
+
 GET_LINES = "SELECT * FROM pay.invoice_line WHERE invoice_id = :invoice_id ORDER BY line_no"
 
 GET_VENDOR = """

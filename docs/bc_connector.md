@@ -18,6 +18,11 @@ It contains no business logic and never changes data. Customers will install thi
 | `postedPurchaseInvoices` (1.1) | Vendor Ledger Entry (invoices) | 50128 |
 | `openPurchaseInvoices` (1.1) | Vendor Ledger Entry (open invoices) | 50129 |
 | `itemUnitsOfMeasure` (1.2) | Item Unit of Measure | 50130 |
+| `locations` (1.3) | Location (with the India fields State Code and GST Registration No.) | 50131 |
+
+Version 1.3.0.0 (B3) adds the locations page (read through a temporary buffer table 50121,
+like the GST registrations, so no India dependency) and read access to **Location**, for the
+place-of-supply check.
 
 Version 1.2.0.0 (B2) adds the item units page (MT = 1000 KG, BOX = 100 PCS) so invoices in
 another unit than the PO can be converted, and read access to **Item Unit of Measure**. With

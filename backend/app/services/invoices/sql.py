@@ -90,8 +90,10 @@ LIMIT 1
 FIND_VENDORS_BY_PAN = """
 SELECT id, name,
        CASE WHEN CAST(:name AS text) IS NULL THEN 0
-            ELSE similarity(lower(name), lower(CAST(:name AS text))) END AS score
-FROM pay.vendor
+            ELSE similarity(lower(name), lower(CAST(:name AS text))) END AS score,
+       EXISTS (SELECT 1 FROM pay.vendor_gstin g
+               WHERE g.vendor_id = v.id AND left(g.gstin, 2) = CAST(:state AS text)) AS same_state
+FROM pay.vendor v
 WHERE company_id = :company_id AND pan = :pan
 ORDER BY score DESC, erp_no
 """

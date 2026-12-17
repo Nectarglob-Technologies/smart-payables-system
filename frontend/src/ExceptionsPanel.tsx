@@ -23,6 +23,7 @@ import {
 } from "@fluentui/react-components";
 import { ApiError, formatDate, formatDateTime, formatMoney, getJson, Me, postJson } from "./api";
 import InvoiceReview from "./InvoiceReview";
+import AgeingView from "./AgeingView";
 
 interface Row {
   id: string;
@@ -37,6 +38,8 @@ interface Row {
   created_at: string;
   resolved_at: string | null;
   resolution_code: string | null;
+  resolution_label?: string | null; // B3
+  team_label?: string | null; // B3
   escalation_level?: number;
   invoice_no: string | null;
   grand_total: string | null;
@@ -44,7 +47,7 @@ interface Row {
   vendor_name: string | null;
 }
 
-type Scope = "mine" | "open" | "closed";
+type Scope = "mine" | "open" | "closed" | "ageing";
 type Color = "danger" | "warning" | "informative" | "subtle" | "severe" | "success";
 
 const TYPE_LABEL: Record<string, string> = {
@@ -56,6 +59,8 @@ const TYPE_LABEL: Record<string, string> = {
   quantity_variance: "Quantity difference",
   missing_receipt: "Not received",
   missing_po: "Not on PO",
+  po_problem: "PO problem",
+  invoice_date: "Invoice date",
   posting_failed: "Posting failed",
   itc_risk: "ITC at risk",
   msme_due: "MSME payment due",
@@ -74,6 +79,7 @@ export default function ExceptionsPanel({ me }: { me: Me | null }) {
   const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(() => {
+    if (scope === "ageing") return;
     getJson<Row[]>(`/api/v1/exceptions?scope=${scope}`)
       .then((r) => {
         setRows(r);
@@ -105,6 +111,7 @@ export default function ExceptionsPanel({ me }: { me: Me | null }) {
             ["mine", "My queue"],
             ["open", "All open"],
             ["closed", "Closed"],
+            ["ageing", "Ageing"],
           ] as [Scope, string][]
         ).map(([s, label]) => (
           <ToggleButton key={s} checked={scope === s} onClick={() => setScope(s)}>
@@ -120,6 +127,10 @@ export default function ExceptionsPanel({ me }: { me: Me | null }) {
           <MessageBarBody>{error}</MessageBarBody>
         </MessageBar>
       )}
+      {scope === "ageing" ? (
+        <AgeingView onOpen={setOpenId} />
+      ) : (
+        <>
       <Table size="small" aria-label="Exceptions">
         <TableHeader>
           <TableRow>
@@ -160,17 +171,19 @@ export default function ExceptionsPanel({ me }: { me: Me | null }) {
               <TableCell>
                 <Caption1>{r.summary.length > 120 ? r.summary.slice(0, 120) + "…" : r.summary}</Caption1>
               </TableCell>
-              <TableCell>{r.assigned_role}</TableCell>
+              <TableCell>{r.team_label ?? r.assigned_role}</TableCell>
               <TableCell>
                 {r.status.replace("_", " ")}
                 {r.assigned_user_name ? ` · ${r.assigned_user_name}` : ""}
-                {r.resolution_code ? ` (${r.resolution_code.replace(/_/g, " ")})` : ""}
+                {r.resolution_code ? ` (${r.resolution_label ?? r.resolution_code.replace(/_/g, " ")})` : ""}
               </TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
       {rows.length === 0 && <Caption1>{scope === "mine" ? "Nothing in your queue." : "Nothing here."}</Caption1>}
+        </>
+      )}
     </div>
   );
 }
@@ -223,8 +236,31 @@ interface Bank {
   verifications: Verification[];
 }
 
+interface Reason {
+  code: string;
+  label: string;
+  team: string;
+  team_label: string;
+  close_as: string; // resolved, waived or "" (either)
+  note_required: boolean;
+}
+
+interface Holder {
+  assigned_role: string | null;
+  team_label: string | null;
+  user_name: string | null;
+  by_name: string | null;
+  note: string | null;
+  from_at: string;
+  hours: number;
+}
+
 interface ExceptionData {
   exception: Row & { resolution_note: string | null; escalation_level: number };
+  reasons?: Reason[]; // B3
+  history?: Holder[];
+  teams?: { role: string; label: string }[];
+  members?: { id: string; name: string; roles: string[] }[];
   invoice: InvoiceSummary;
   results: { check_code: string; outcome: string; message: string; line_no: number | null }[];
   comments: { body: string; created_at: string; author: string }[];
@@ -279,6 +315,10 @@ function ExceptionDetail({ id, me, onClose }: { id: string; me: Me | null; onClo
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showInvoice, setShowInvoice] = useState(false);
+  const [reason, setReason] = useState<string>("");
+  const [team, setTeam] = useState<string>("");
+  const [person, setPerson] = useState<string>("");
+  const [passNote, setPassNote] = useState("");
 
   const load = useCallback(() => {
     getJson<ExceptionData>(`/api/v1/exceptions/${id}`)
@@ -293,6 +333,8 @@ function ExceptionDetail({ id, me, onClose }: { id: string; me: Me | null; onClo
         setMessage(r.message);
         setError(null);
         setNote("");
+        setReason("");
+        setPassNote("");
       })
       .catch((e: ApiError) => setError(e.message))
       .finally(load);
@@ -314,9 +356,11 @@ function ExceptionDetail({ id, me, onClose }: { id: string; me: Me | null; onClo
         <Badge color={SEVERITY_COLOR[e.severity] ?? "informative"}>{e.severity}</Badge>
         <Badge appearance="outline">{e.status.replace("_", " ")}</Badge>
         <Caption1>
-          Team: {e.assigned_role}
+          Team: {e.team_label ?? e.assigned_role}
           {e.assigned_user_name ? ` · ${e.assigned_user_name}` : ""} · due {formatDateTime(e.sla_due_at)}
           {overdue(e) ? " (overdue)" : ""}
+          {!isOpen && e.resolution_code ? ` · closed: ${e.resolution_label ?? e.resolution_code}` : ""}
+          {!isOpen && e.resolution_note ? ` (${e.resolution_note})` : ""}
         </Caption1>
         <div style={{ flex: 1 }} />
         {isOpen && data.can_act && <Button onClick={() => act(`${base}/take`)}>Take it</Button>}
@@ -590,21 +634,113 @@ function ExceptionDetail({ id, me, onClose }: { id: string; me: Me | null; onClo
 
       {isOpen && data.can_act && !["duplicate", "bank_change", "posting_failed"].includes(e.exception_type) && (
         <Card>
-          <Field label="Note (required to waive or reject)">
-            <Input value={note} onChange={(_, d) => setNote(d.value)} />
-          </Field>
-          <div style={{ display: "flex", gap: 8 }}>
-            <Button appearance="primary" onClick={() => act(`${base}/resolve`, { note })}>
-              Resolved (check again)
-            </Button>
-            <Button onClick={() => act(`${base}/waive`, { note })}>Waive (accept as is)</Button>
-            <Button onClick={() => act(`${base}/reject-invoice`, { note })}>Reject invoice</Button>
-          </div>
+          {(() => {
+            const reasons = data.reasons ?? [];
+            const chosen = reasons.find((r) => r.code === reason);
+            const canResolve = !!chosen && chosen.close_as !== "waived";
+            const canWaive = !!chosen && chosen.close_as !== "resolved";
+            const noteMissing = !!chosen && chosen.note_required && !note.trim();
+            return (
+              <>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Field label="Reason (required to close)" style={{ minWidth: 340 }}>
+                    <Dropdown
+                      placeholder="Choose the reason"
+                      value={chosen?.label ?? ""}
+                      selectedOptions={reason ? [reason] : []}
+                      onOptionSelect={(_, d) => setReason(d.optionValue ?? "")}
+                    >
+                      {reasons.map((r) => (
+                        <Option key={r.code} value={r.code} text={r.label}>
+                          {r.label}
+                          {r.team_label ? ` · ${r.team_label}` : ""}
+                          {r.close_as ? ` · ${r.close_as === "resolved" ? "resolves" : "waives"}` : ""}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  </Field>
+                  <Field label={chosen?.note_required ? "Note (required for this reason)" : "Note (required to reject)"} style={{ flex: 1 }}>
+                    <Input value={note} onChange={(_, d) => setNote(d.value)} />
+                  </Field>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Button appearance="primary" disabled={!canResolve || noteMissing} onClick={() => act(`${base}/resolve`, { note, reason_code: reason })}>
+                    Resolved (check again)
+                  </Button>
+                  <Button disabled={!canWaive || noteMissing} onClick={() => act(`${base}/waive`, { note, reason_code: reason })}>
+                    Waive (accept as is)
+                  </Button>
+                  <Button onClick={() => act(`${base}/reject-invoice`, { note })}>Reject invoice</Button>
+                </div>
+              </>
+            );
+          })()}
           <Caption1>
             To correct the invoice data, ask the AP manager to send it back to review: after resubmitting, fixed problems close by
             themselves.
           </Caption1>
         </Card>
+      )}
+
+      {isOpen && data.can_act && (data.teams ?? []).length > 0 && (
+        <Card>
+          <Caption1>Pass it on: to another team, or to one person (the deadline stays).</Caption1>
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+            <Field label="Team">
+              <Dropdown
+                placeholder="Team"
+                value={(data.teams ?? []).find((t) => t.role === team)?.label ?? ""}
+                selectedOptions={team ? [team] : []}
+                onOptionSelect={(_, d) => {
+                  setTeam(d.optionValue ?? "");
+                  setPerson("");
+                }}
+              >
+                {(data.teams ?? []).map((t) => (
+                  <Option key={t.role} value={t.role}>
+                    {t.label}
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
+            <Field label="Person (optional)">
+              <Dropdown
+                placeholder="Anyone in the team"
+                value={(data.members ?? []).find((m) => m.id === person)?.name ?? ""}
+                selectedOptions={person ? [person] : []}
+                onOptionSelect={(_, d) => setPerson(d.optionValue === "any" ? "" : d.optionValue ?? "")}
+              >
+                <Option value="any">Anyone in the team</Option>
+                {(data.members ?? [])
+                  .filter((m) => team && (m.roles.includes(team) || m.roles.includes("admin")))
+                  .map((m) => (
+                    <Option key={m.id} value={m.id}>
+                      {m.name}
+                    </Option>
+                  ))}
+              </Dropdown>
+            </Field>
+            <Field label="Why" style={{ flex: 1 }}>
+              <Input value={passNote} onChange={(_, d) => setPassNote(d.value)} />
+            </Field>
+            <Button disabled={!team} onClick={() => act(`${base}/reassign`, { role: team, user_id: person || null, note: passNote })}>
+              Pass on
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {(data.history ?? []).length > 0 && (
+        <>
+          <Subtitle2>Who held it</Subtitle2>
+          {(data.history ?? []).map((h, i) => (
+            <Caption1 key={i}>
+              {formatDateTime(h.from_at)} · <b>{h.team_label ?? h.assigned_role ?? "—"}</b>
+              {h.user_name ? ` · ${h.user_name}` : ""} · {h.hours} h{h.by_name ? ` · by ${h.by_name}` : ""}
+              {h.note ? `: ${h.note}` : ""}
+            </Caption1>
+          ))}
+        </>
       )}
 
       <Subtitle2>Check results</Subtitle2>

@@ -5,12 +5,12 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from app.api.deps import SessionDep, SettingsDep, UserDep
 from app.integrations.bank.factory import get_bank_verifier
-from app.services.exceptions import service
+from app.services.exceptions import ageing, service
 
 router = APIRouter(prefix="/api/v1", tags=["exceptions"])
 
@@ -28,6 +28,8 @@ class ExceptionRow(BaseModel):
     created_at: datetime
     resolved_at: datetime | None
     resolution_code: str | None
+    resolution_label: str | None = None  # B3
+    team_label: str | None = None  # B3
     escalation_level: int = 0
     invoice_no: str | None
     grand_total: Decimal | None
@@ -36,6 +38,17 @@ class ExceptionRow(BaseModel):
 
 
 class Note(BaseModel):
+    note: str | None = None
+
+
+class CloseIn(BaseModel):
+    note: str | None = None
+    reason_code: str | None = None  # B3: from GET /exceptions/{id} "reasons"
+
+
+class ReassignIn(BaseModel):
+    role: str
+    user_id: uuid.UUID | None = None
     note: str | None = None
 
 
@@ -106,17 +119,46 @@ def comment(exception_id: uuid.UUID, body: CommentIn, session: SessionDep, user:
 
 
 @router.post("/exceptions/{exception_id}/resolve", response_model=Done)
-def resolve(exception_id: uuid.UUID, body: Note, session: SessionDep, user: UserDep) -> Done:
-    _run(service.close, session, user, exception_id, "resolved", body.note)
+def resolve(exception_id: uuid.UUID, body: CloseIn, session: SessionDep, user: UserDep) -> Done:
+    _run(service.close, session, user, exception_id, "resolved", body.note, body.reason_code)
     session.commit()
     return Done(message="Resolved: the invoice will be checked again")
 
 
 @router.post("/exceptions/{exception_id}/waive", response_model=Done)
-def waive(exception_id: uuid.UUID, body: Note, session: SessionDep, user: UserDep) -> Done:
-    _run(service.close, session, user, exception_id, "waived", body.note)
+def waive(exception_id: uuid.UUID, body: CloseIn, session: SessionDep, user: UserDep) -> Done:
+    _run(service.close, session, user, exception_id, "waived", body.note, body.reason_code)
     session.commit()
     return Done(message="Waived")
+
+
+@router.post("/exceptions/{exception_id}/reassign", response_model=Done)
+def reassign(exception_id: uuid.UUID, body: ReassignIn, session: SessionDep, user: UserDep) -> Done:
+    """B3: pass it to another team, or to one person in a team."""
+    _run(service.reassign, session, user, exception_id, body.role, body.user_id, body.note)
+    session.commit()
+    return Done(message="Passed on")
+
+
+@router.get("/exceptions-ageing")
+def ageing_report(
+    session: SessionDep, user: UserDep, status: Literal["open", "closed"] = "open", days: int = 90
+) -> dict[str, Any]:
+    """B3: open exceptions by age (0-2, 3-7, 8-15, 16-30, over 30 days) per team and type,
+    overdue first, time held per team; closed ones (last `days`) also by reason."""
+    return ageing.report(session, user.company, status, days)
+
+
+@router.get("/exceptions-ageing.csv")
+def ageing_csv(
+    session: SessionDep, user: UserDep, status: Literal["open", "closed"] = "open", days: int = 90
+) -> Response:
+    data = ageing.report(session, user.company, status, days)
+    return Response(
+        ageing.to_csv(data["rows"]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="exception-ageing-{status}.csv"'},
+    )
 
 
 @router.post("/exceptions/{exception_id}/reject-invoice", response_model=Done)

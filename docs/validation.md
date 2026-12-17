@@ -59,6 +59,49 @@ on the invoice. After it's resubmitted, the checks run again and exceptions whos
 passes close by themselves ("auto cleared"). **Check again** on the invoice re-runs the checks
 (AP manager, tax, vendor master).
 
+## B3: PO, dates, place of supply; reason codes, owners, ageing
+
+### New checks
+
+| Check | Fails when | Exception → team |
+|---|---|---|
+| `po` | No PO printed and the vendor has no open PO; a printed PO isn't in BC, is another vendor's, or is closed/cancelled | po_problem → purchase |
+| `po_date` | Invoice dated before the PO (the order was raised after the invoice) | po_problem → purchase |
+| `invoice_date` | Invoice date in the future | invoice_date → ap_manager (Accounts) |
+| `invoice_age` | Invoice older than 180 days (warning only) | — |
+| `itc_deadline` | Past the last day to claim the GST credit: 30 November after the invoice's financial year (section 16(4)); a warning 30 days before | gst → tax |
+| `place_of_supply` | Our GSTIN on the invoice, or the place of supply printed, isn't the state of the PO's location (PUNE → 27) | gst → tax |
+| `vendor_known` | (changed) the PAN inside the vendor's GSTIN is on several BC codes: lists them so vendor master chooses | vendor_unknown → vendor_master |
+
+- **Vendors that bill without a PO** (electricity, rent ...): tick **Bills without PO** on the
+  Vendors tab (vendor master, AP manager). Kept in our database, the BC sync never changes it.
+- **Same PAN on several codes:** the code with a GSTIN in the invoice's state is chosen
+  automatically; otherwise the most similar name; otherwise a person chooses.
+- **Locations** come from BC (connector 1.3: `locations`, with State Code and GST Registration
+  No.). Without them (older connector) the place-of-supply check is skipped.
+- Only invoices validated or re-checked from now on get the new checks.
+
+### Reason codes
+
+Closing an exception with **Resolved** or **Waive** needs a **reason** from the
+**resolution_reasons** rule table (Rules tab, change it without code). Each reason has a team
+(Purchase, Stores, Accounts, Tax, Vendor master), says whether it resolves (check again) or
+waives (accept), and some need a note; **Other** always needs one. The decision buttons
+(duplicate, bank, variance, workbench) and automatic closures keep their own codes.
+Exceptions closed before B3 show "Other (before B3)" with their note.
+
+### Owners and hand-offs
+
+**Pass on** (exception detail): to another team, or to one person in it; the deadline stays.
+Every hand-off (and "Take it") is kept with who, when and why, shown as **Who held it**, and a
+comment is added.
+
+### Ageing (Exceptions → Ageing)
+
+Open exceptions by age (0–2, 3–7, 8–15, 16–30, over 30 days), by team and by type, overdue
+first, with the hours each team held it; **Closed (last 90 days)** also by reason. **Download
+CSV** for Excel.
+
 ## Fakes (until the real providers)
 
 | Setting | Fake | Answers |
@@ -73,3 +116,6 @@ passes close by themselves ("auto cleared"). **Check again** on the invoice re-r
 `invoice_exception` and `exception_comment`, `audit_log` (`invoice.validated`,
 `duplicate.decided`, `bank.verified`, `bank.genuine` / `bank.fraud`, `exception.waived`,
 `invoice.rejected`, …).
+
+B3 adds `location`, `vendor.no_po_needed`, `exception_assignment` (hand-offs), the
+`resolution_reasons` rule table, and audit `exception.reassigned`, `vendor.no_po_needed`.

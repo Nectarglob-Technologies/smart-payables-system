@@ -97,8 +97,14 @@ def test_cancelled_gstin_goes_to_tax(
     assert _status(session, invoice_id).status == "exception"
     neha = _user(session, company, "neha@example.com")
     with pytest.raises(exceptions.ExceptionError):
-        exceptions.close(session, neha, gst.id, "waived", "")  # a reason is required
-    exceptions.close(session, neha, gst.id, "waived", "Accept the risk; ITC on hold")
+        exceptions.close(session, neha, gst.id, "waived", "")  # a reason is required (B3)
+    with pytest.raises(exceptions.ExceptionError):  # a "resolved" reason can't waive
+        exceptions.close(session, neha, gst.id, "waived", None, "GST_BC_CORRECTED")
+    with pytest.raises(exceptions.ExceptionError):  # "Other" needs a note
+        exceptions.close(session, neha, gst.id, "waived", " ", "OTHER")
+    exceptions.close(
+        session, neha, gst.id, "waived", "Accept the risk; ITC on hold", "GST_CREDIT_NOT_CLAIMED"
+    )
     _validate(session, company, invoice_id)  # waived: not raised again
     assert "gst" not in _open(session, invoice_id)
 
@@ -235,3 +241,77 @@ def test_fixed_data_closes_the_exception_by_itself(
         {"i": invoice_id},
     ).scalar_one()
     assert code == "auto_cleared"
+
+
+# ------------------------------------------------------------------ B3
+
+
+def test_po_and_date_problems_go_to_their_teams(
+    session: Session, storage: LocalFolderStorage, company: CompanyContext
+) -> None:
+    """Another vendor's PO -> Purchase; a future date -> Accounts (AP manager)."""
+    wrong_po = _submitted(session, storage, company, "H")  # Shree Packaging
+    session.execute(
+        text("UPDATE pay.invoice SET po_reference = 'PO-1002' WHERE id = :i"), {"i": wrong_po}
+    )
+    _validate(session, company, wrong_po)
+    po = _open(session, wrong_po)["po_problem"]
+    assert po.assigned_role == "purchase"
+
+    future = _submitted(session, storage, company, "E")
+    session.execute(
+        text("UPDATE pay.invoice SET invoice_date = current_date + 10 WHERE id = :i"),
+        {"i": future},
+    )
+    _validate(session, company, future)
+    assert _open(session, future)["invoice_date"].assigned_role == "ap_manager"
+
+    # the vendor may bill without a PO: no PO printed is fine then
+    session.execute(
+        text(
+            "UPDATE pay.vendor SET no_po_needed = true WHERE company_id = :c AND erp_no = 'SP-V004'"
+        ),
+        {"c": company.company_id},
+    )
+    session.execute(
+        text("UPDATE pay.invoice SET po_reference = NULL WHERE id = :i"), {"i": wrong_po}
+    )
+    _validate(session, company, wrong_po)
+    assert "po_problem" not in _open(session, wrong_po)  # closed by itself
+
+
+def test_pass_on_close_with_reason_and_ageing(
+    session: Session, storage: LocalFolderStorage, company: CompanyContext
+) -> None:
+    from app.services.exceptions import ageing
+
+    invoice_id = _submitted(session, storage, company, "E")
+    session.execute(
+        text("UPDATE pay.invoice SET po_reference = 'PO-9999' WHERE id = :i"), {"i": invoice_id}
+    )
+    _validate(session, company, invoice_id)
+    exc = _open(session, invoice_id)["po_problem"]
+    anita = _user(session, company, "anita@example.com")
+    ravi = _user(session, company, "ravi@example.com")
+    kavita = _user(session, company, "kavita@example.com")
+    detail = exceptions.detail(session, anita, exc.id)
+    assert "PO_RAISED" in [r["code"] for r in detail["reasons"]]
+    with pytest.raises(exceptions.ExceptionError):  # Kavita isn't in Stores
+        exceptions.reassign(session, anita, exc.id, "stores", kavita.id, None)
+    exceptions.reassign(session, anita, exc.id, "stores", ravi.id, "Was it received?")
+    history = exceptions.detail(session, ravi, exc.id)["history"]
+    assert [h["team_label"] for h in history] == ["Purchase", "Stores"]
+    assert history[-1]["user_name"] and history[-1]["note"] == "Was it received?"
+
+    report = ageing.report(session, company, "open")
+    row = next(r for r in report["rows"] if r["id"] == exc.id)
+    assert row["team"] == "Stores" and row["bucket"] == "0-2 days"
+    assert set(row["held_hours"]) == {"Purchase", "Stores"}
+
+    with pytest.raises(exceptions.ExceptionError):  # a reason is required
+        exceptions.close(session, ravi, exc.id, "resolved", None)
+    exceptions.close(session, ravi, exc.id, "resolved", None, "PO_RAISED")
+    closed = ageing.report(session, company, "closed", 30)
+    row = next(r for r in closed["rows"] if r["id"] == exc.id)
+    assert row["reason"] == "PO raised or corrected in BC"
+    assert any(g["name"] == row["reason"] for g in closed["by_reason"])

@@ -134,6 +134,21 @@ paid, the exception closes.
 | Choose receipts | A, line 1 → Choose receipts… → 400 from GRN-502, 600 from GRN-501 | Matched again, "manual" |
 | Tonnes vs kg | Change A line 1 to qty 1, unit MT, rate 60,000 | Note "1 MT = 1000 KG (rate 60000 per MT = 60 per KG)"; matched |
 
+## Validations, reasons, ageing (B3): try it on the screen
+
+| Try | How | Expect |
+|---|---|---|
+| Another vendor's PO | Upload a sample, correct its PO reference to `PO-1002` (not this vendor's), submit | "PO problem" exception for Purchase (Anita) |
+| Future date | Correct the invoice date to next week, submit | "Invoice date" exception for Accounts (Kavita) |
+| Billed to the wrong GSTIN | Correct the place of supply to 29 on an Apex invoice (delivered to PUNE = 27) | GST exception for Tax (Neha) |
+| Bills without PO | Vendors tab → tick "Bills without PO" for Shree Packaging; an invoice without a PO number passes | No PO problem |
+| Close with a reason | Open an exception → Reason → "PO raised or corrected in BC" → Resolved | Closed; the Closed list shows the reason |
+| Pass on | Exception → Pass on → Stores, Ravi, "Was it received?" | Ravi's queue; "Who held it" shows Purchase then Stores |
+| Ageing | Exceptions → Ageing → Download CSV | Buckets per team and type; hours per team |
+
+D (Bright IT) is billed to the Bengaluru GSTIN and PO-1004 is for the Bengaluru office (BLR),
+so its place of supply passes.
+
 ## Changing the data in tests
 
 ```python

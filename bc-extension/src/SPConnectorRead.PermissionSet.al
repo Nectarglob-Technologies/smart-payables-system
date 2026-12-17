@@ -11,6 +11,7 @@ permissionset 50120 "SP CONNECTOR READ"
         tabledata "Vendor Bank Account" = R,
         tabledata Item = R,
         tabledata "Item Unit of Measure" = R,
+        tabledata Location = R,
         tabledata "Purchase Header" = R,
         tabledata "Purchase Line" = R,
         tabledata "Purch. Rcpt. Header" = R,
@@ -25,6 +26,8 @@ permissionset 50120 "SP CONNECTOR READ"
         tabledata AllObjWithCaption = R,
         table "SP GST Registration Buffer" = X,
         tabledata "SP GST Registration Buffer" = RIMD,
+        table "SP Location Buffer" = X,
+        tabledata "SP Location Buffer" = RIMD,
         codeunit "SP Field Reader" = X,
         codeunit "SP Ledger Reader" = X,
         page "SP Company GST Reg. API" = X,
@@ -37,5 +40,6 @@ permissionset 50120 "SP CONNECTOR READ"
         page "SP Purchase Receipt Line API" = X,
         page "SP Posted Purch. Invoice API" = X,
         page "SP Open Purch. Invoice API" = X,
-        page "SP Item Unit of Measure API" = X;
+        page "SP Item Unit of Measure API" = X,
+        page "SP Location API" = X;
 }

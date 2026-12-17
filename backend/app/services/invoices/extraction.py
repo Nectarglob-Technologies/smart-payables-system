@@ -330,11 +330,16 @@ def match_vendor(
     for candidate in dict.fromkeys(pans):
         if len(candidate) != PAN_SHAPE:
             continue
+        state = gstin[:2] if valid_gstin and gstin else None
         rows = session.execute(
-            text(q.FIND_VENDORS_BY_PAN), {"company_id": company_id, "pan": candidate, "name": name}
+            text(q.FIND_VENDORS_BY_PAN),
+            {"company_id": company_id, "pan": candidate, "name": name, "state": state},
         ).all()
         if len(rows) == 1:
             return _uuid(rows[0].id), "pan"
+        same_state = [r for r in rows if r.same_state]
+        if len(same_state) == 1:  # B3: the code with a GSTIN in the invoice's state
+            return _uuid(same_state[0].id), "pan"
         if len(rows) > 1:
             best, second = float(rows[0].score or 0), float(rows[1].score or 0)
             if best >= NAME_TIEBREAK and best > second:
