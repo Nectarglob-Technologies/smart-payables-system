@@ -9,11 +9,13 @@ VALUES (:company_id, :invoice_id, :exception_type, :source_table, :source_id, :s
 RETURNING id
 """
 
-# B3: who holds an exception from when (every hand-off), for ageing "time per team"
+# B3: who holds an exception from when (every hand-off), for ageing "time per team".
+# clock_timestamp(), not now(): now() is the same for everything in one transaction, so two
+# hand-offs saved together would get the same time and could come back in either order.
 INSERT_ASSIGNMENT = """
 INSERT INTO pay.exception_assignment
-    (exception_id, assigned_role, assigned_user_id, assigned_by, note)
-VALUES (:exception_id, :role, :user_id, :by, :note)
+    (exception_id, assigned_role, assigned_user_id, assigned_by, note, from_at)
+VALUES (:exception_id, :role, :user_id, :by, :note, clock_timestamp())
 """
 
 REASSIGN = """
