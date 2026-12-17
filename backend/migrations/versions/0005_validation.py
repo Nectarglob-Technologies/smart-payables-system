@@ -52,12 +52,20 @@ def upgrade() -> None:
         )
     # (The exception queue and validation run indexes already exist in the baseline schema.)
     op.execute("CREATE INDEX ix_validation_result_run ON pay.validation_result (validation_run_id)")
-    op.execute("CREATE INDEX ix_bank_alert_vendor ON pay.bank_change_alert (vendor_id, new_account_hash)")
-    op.execute("CREATE INDEX ix_duplicate_candidate_other ON pay.duplicate_candidate (candidate_invoice_id)")
+    op.execute(
+        "CREATE INDEX ix_bank_alert_vendor ON pay.bank_change_alert (vendor_id, new_account_hash)"
+    )
+    op.execute(
+        "CREATE INDEX ix_duplicate_candidate_other ON pay.duplicate_candidate (candidate_invoice_id)"
+    )
 
 
 def downgrade() -> None:
-    for name in ("ix_duplicate_candidate_other", "ix_bank_alert_vendor", "ix_validation_result_run"):
+    for name in (
+        "ix_duplicate_candidate_other",
+        "ix_bank_alert_vendor",
+        "ix_validation_result_run",
+    ):
         op.execute(f"DROP INDEX pay.{name}")
     codes = ", ".join(_lit(c[0]) for c in CODES)
     op.execute(f"DELETE FROM pay.hsn_sac_rate WHERE hsn_sac_code IN ({codes})")

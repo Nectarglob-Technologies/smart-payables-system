@@ -31,7 +31,9 @@ def upgrade() -> None:
     # The inbox lists documents of one company, newest first.
     op.execute("CREATE INDEX ix_document_company ON pay.document (company_id, received_at DESC)")
     op.execute("CREATE INDEX ix_invoice_document ON pay.invoice (document_id)")
-    op.execute("CREATE INDEX ix_extraction_run_document ON pay.extraction_run (document_id, started_at DESC)")
+    op.execute(
+        "CREATE INDEX ix_extraction_run_document ON pay.extraction_run (document_id, started_at DESC)"
+    )
 
 
 def downgrade() -> None:

@@ -6,6 +6,7 @@ Each result says pass / warn / fail / skipped. A "fail" names the exception type
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -66,7 +67,7 @@ RateRange = tuple[date, date | None, Decimal]  # from, to (None = still in force
 @dataclass(frozen=True)
 class GstFacts:
     invoice: Any  # pay.invoice row
-    lines: list[Any]  # pay.invoice_line rows
+    lines: Sequence[Any]  # pay.invoice_line rows
     vendor: VendorFacts | None
     gstin_info: GstinInfo | None  # GST portal answer for the invoice's vendor GSTIN
     rates: dict[str, list[RateRange]] = field(default_factory=dict)  # HSN/SAC -> rates

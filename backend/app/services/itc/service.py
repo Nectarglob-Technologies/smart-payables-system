@@ -16,6 +16,7 @@ The 2B for a month is generated on the 14th of the next month; a job fetches las
 
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -403,7 +404,7 @@ def _credit_notes(
     company: CompanyContext,
     period: str,
     registration_id: uuid.UUID,
-    entries: list[Any],
+    entries: Sequence[Any],
 ) -> int:
     linked = 0
     for e in entries:

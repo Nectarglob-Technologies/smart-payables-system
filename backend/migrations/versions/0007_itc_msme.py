@@ -44,4 +44,6 @@ def downgrade() -> None:
         "ALTER TABLE pay.itc_reconciliation DROP COLUMN decided_at, DROP COLUMN decided_by, "
         "DROP COLUMN decision_note, DROP COLUMN decision, DROP COLUMN ims_suggestion"
     )
-    op.execute("ALTER TABLE pay.vendor DROP COLUMN msme_written_agreement, DROP COLUMN msme_activity")
+    op.execute(
+        "ALTER TABLE pay.vendor DROP COLUMN msme_written_agreement, DROP COLUMN msme_activity"
+    )

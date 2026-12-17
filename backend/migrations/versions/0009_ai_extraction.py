@@ -28,9 +28,7 @@ def upgrade() -> None:
         "ADD COLUMN source text CHECK (source IN ('page', 'qr', 'microsoft', 'calculated')), "
         "ADD COLUMN note text"
     )
-    op.execute(
-        "ALTER TABLE pay.extraction_run ADD COLUMN notes jsonb NOT NULL DEFAULT '[]'::jsonb"
-    )
+    op.execute("ALTER TABLE pay.extraction_run ADD COLUMN notes jsonb NOT NULL DEFAULT '[]'::jsonb")
     op.execute(
         "ALTER TABLE pay.vendor ADD COLUMN e_invoice_applicable boolean NOT NULL DEFAULT false"
     )

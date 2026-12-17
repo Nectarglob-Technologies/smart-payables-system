@@ -11,6 +11,7 @@
 import json
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -182,7 +183,7 @@ def _vendor(session: Session, vendor_id: uuid.UUID | None) -> checks.VendorFacts
     )
 
 
-def _rates(session: Session, lines: list[Any]) -> dict[str, list[checks.RateRange]]:
+def _rates(session: Session, lines: Sequence[Any]) -> dict[str, list[checks.RateRange]]:
     codes = sorted(
         {
             line.hsn_sac_code[:n]

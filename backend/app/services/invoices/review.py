@@ -5,7 +5,7 @@ entered (corrected_value, by whom, when) and writes an activity log entry.
 """
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal
@@ -151,7 +151,7 @@ class Check:
 
 
 def checks(
-    invoice: Any, lines: list[Any], fields: list[Any], today: date | None = None
+    invoice: Any, lines: Sequence[Any], fields: Sequence[Any], today: date | None = None
 ) -> list[Check]:
     """Quick checks shown while reviewing. Errors block Submit; warnings don't (A5 and A6
     do the full checks later)."""
