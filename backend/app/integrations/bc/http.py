@@ -141,23 +141,80 @@ class HttpBcClient:
 
     def post_purchase_invoice(self, payload: dict[str, Any]) -> PostedDocument:
         """Creates the purchase invoice in BC (connector 1.4, postingRequests), and posts it
-        when ERP_POST_MODE=post. GST is calculated by BC's India tax engine."""
-        if (payload.get("currency") or "INR") != "INR":
-            raise BcPostingError(
-                f"Invoice in {payload['currency']}: imports in a foreign currency are sent to BC "
-                "from B6b on; create this one in BC by hand"
-            )
+        when ERP_POST_MODE=post. GST and TDS are calculated by BC's India tax engine; a
+        foreign-currency invoice uses BC's exchange rate (B6b)."""
         request = self._posting_request(
-            payload["idempotency_key"], "PurchaseInvoice", self._bc_invoice(payload)
+            payload["idempotency_key"], "PurchaseInvoice", self._bc_document(payload)
         )
-        return PostedDocument(
-            str(request.get("documentNo") or ""),
-            str(request.get("postedDocumentNo") or ""),
-            posted=request.get("status") == "Posted",
-            gst_amount=Decimal(str(request["gstAmount"]))
-            if request.get("status") == "Posted" and request.get("gstAmount") is not None
-            else None,
+        return _posted_document(request)
+
+    def create_credit_memo(self, payload: dict[str, Any]) -> PostedDocument:
+        """B6b: our debit note as a purchase credit memo applied to the posted invoice
+        (connector 1.5)."""
+        body = self._bc_document(payload) | {
+            "vendorInvoiceNo": payload.get("vendor_invoice_no") or payload["debit_note_no"],
+            "appliesToDocNo": payload["applies_to_posted_no"],
+            "dueDate": "",
+            "onHold": False,
+        }
+        request = self._posting_request(payload["idempotency_key"], "CreditMemo", body)
+        return _posted_document(request)
+
+    def post_customs_duty(self, payload: dict[str, Any]) -> PostedDocument:
+        """B6b: the customs duty of an import: a purchase invoice to the customs vendor with
+        an item charge spread over the goods received."""
+        s = self._settings
+        missing = [
+            name
+            for name, value in (
+                ("BC_CUSTOMS_VENDOR_NO", s.bc_customs_vendor_no),
+                ("BC_CUSTOMS_CHARGE_NO", s.bc_customs_charge_no),
+            )
+            if not value
+        ]
+        if missing:
+            raise BcPostingError(
+                f"Customs duty of Bill of Entry {payload.get('boe_no')}: set "
+                f"{' and '.join(missing)} in backend\\.env"
+            )
+        if not payload.get("assignments"):
+            raise BcPostingError(
+                f"Customs duty of Bill of Entry {payload.get('boe_no')}: no goods receipt to "
+                "spread it over; post it in BC by hand"
+            )
+        body = {
+            "vendorNo": s.bc_customs_vendor_no,
+            "vendorInvoiceNo": f"{payload['boe_no']}",
+            "documentDate": payload.get("boe_date") or "",
+            "postingDate": payload.get("posting_date") or "",
+            "dueDate": "",
+            "currencyCode": "",
+            "locationCode": payload.get("location_code") or "",
+            "onHold": False,
+            "post": s.erp_post_mode == "post",
+            "lines": [
+                {"kind": "charge", "no": s.bc_customs_charge_no,
+                 "description": payload.get("description") or "Customs duty",
+                 "directUnitCost": payload["duty"],
+                 "assignments": [{"receiptNo": a["receipt_no"],
+                                  "receiptLineNo": a["receipt_line_no"], "share": a["share"]}
+                                 for a in payload["assignments"]]}
+            ],
+        }  # fmt: skip
+        request = self._posting_request(payload["idempotency_key"], "PurchaseInvoice", body)
+        return _posted_document(request)
+
+    def posting_request(self, key: str) -> dict[str, Any] | None:
+        """B6b: the latest request with this key (a credit memo created in BC shows as Posted
+        once an accountant has posted it)."""
+        escaped = key.replace("'", "''")
+        found = self._get(
+            self._posting_url(), {"$filter": f"startswith(idempotencyKey,'{escaped}')"}
         )
+        rows: list[dict[str, Any]] = [
+            r for r in found.get("value", []) if r.get("status") != "Failed"
+        ]
+        return rows[-1] if rows else None
 
     def set_payment_hold(self, payload: dict[str, Any]) -> PostedDocument:
         """On Hold on the posted invoice's vendor ledger entry (or lifted)."""
@@ -170,14 +227,8 @@ class HttpBcClient:
         posted = str(request.get("postedDocumentNo") or payload["posted_no"])
         return PostedDocument(posted, posted)
 
-    def create_credit_memo(self, payload: dict[str, Any]) -> PostedDocument:
-        raise BcPostingError(
-            f"Debit note {payload.get('debit_note_no')}: credit memos are sent to BC from B6b "
-            "on; create it in BC by hand for now"
-        )
-
-    def _bc_invoice(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Our neutral payload as the connector's purchase invoice request."""
+    def _bc_document(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Our neutral payload as the connector's purchase invoice (or credit memo) request."""
         s = self._settings
         lines: list[dict[str, Any]] = []
         for line in payload.get("lines", []):
@@ -187,12 +238,13 @@ class HttpBcClient:
                 "dimension1": dims.get("dimension_1_code") or "",
                 "dimension2": dims.get("dimension_2_code") or "",
             }
-            no = line.get("invoice_line_no")
+            no = line.get("invoice_line_no") or line.get("description")
+            place |= _india(line)  # B6b: TDS section; Bill of Entry values of an import
             if line.get("receipt_no"):
                 lines.append(
                     {"kind": "receipt", "receiptNo": line["receipt_no"],
                      "receiptLineNo": line["receipt_line_no"], "quantity": line["qty"],
-                     "directUnitCost": line["unit_cost"],
+                     "directUnitCost": line["unit_cost"], **_india(line),
                      # BC copies location and dimensions from the receipt; a person's choice wins
                      **(place if dims.get("manual") else {})}
                 )  # fmt: skip
@@ -209,6 +261,19 @@ class HttpBcClient:
                      "assignments": [{"receiptNo": a["receipt_no"],
                                       "receiptLineNo": a["receipt_line_no"], "share": a["share"]}
                                      for a in line.get("assignments", [])]}
+                )  # fmt: skip
+            elif line.get("type") == "difference":  # B6b: billed, not received, recovered
+                account = s.bc_difference_gl_account or s.bc_charge_gl_account
+                if not account:
+                    raise BcPostingError(
+                        f"Line {no}: quantity not received (recovered by a debit note): set "
+                        "BC_DIFFERENCE_GL_ACCOUNT in backend\\.env"
+                    )
+                lines.append(
+                    {"kind": "gl", "no": account, "description": line["description"],
+                     "quantity": line["qty"], "directUnitCost": line["unit_cost"],
+                     "gstGroupCode": line.get("gst_group_code") or "",
+                     "hsnSacCode": line.get("hsn") or "", **place}
                 )  # fmt: skip
             elif line.get("item_no"):
                 lines.append(
@@ -228,17 +293,24 @@ class HttpBcClient:
                      "gstGroupCode": line.get("gst_group_code") or "",
                      "hsnSacCode": line.get("hsn") or "", **place}
                 )  # fmt: skip
-        return {
+        currency = (payload.get("currency") or "INR").upper()
+        body: dict[str, Any] = {
             "vendorNo": payload["vendor_no"],
-            "vendorInvoiceNo": payload["vendor_invoice_no"],
+            "vendorInvoiceNo": payload.get("vendor_invoice_no") or "",
             "documentDate": payload.get("invoice_date") or "",
             "postingDate": payload.get("posting_date") or "",
             "dueDate": payload.get("due_date") or "",
+            # B6b: '' = BC's local currency (INR); BC uses its own exchange rate
+            "currencyCode": "" if currency == "INR" else currency,
             "locationCode": payload.get("location_code") or "",
             "onHold": bool(payload.get("payment_hold")),
             "post": s.erp_post_mode == "post",
             "lines": lines,
         }
+        boe = payload.get("bill_of_entry")
+        if boe:
+            body["billOfEntry"] = {"no": boe["no"], "date": boe["date"], "value": boe["value"]}
+        return body
 
     def _posting_url(self) -> str:
         s = self._settings
@@ -382,3 +454,32 @@ def _describe_error(response: httpx.Response) -> str:
     }
     hint = hints.get(response.status_code, "")
     return f"BC returned {response.status_code} for {response.url}. {hint} {response.text[:300]}"
+
+
+def _india(line: dict[str, Any]) -> dict[str, Any]:
+    """B6b: the line's TDS section, and for an import the Bill of Entry values."""
+    out: dict[str, Any] = {}
+    if line.get("tds_section"):
+        out["tdsSection"] = line["tds_section"]
+    if line.get("gst_assessable_value") is not None:
+        out["gstAssessableValue"] = line["gst_assessable_value"]
+        out["customDutyAmount"] = line.get("custom_duty_amount") or "0"
+    return out
+
+
+def _posted_document(request: dict[str, Any]) -> PostedDocument:
+    posted = request.get("status") == "Posted"
+
+    def amount(key: str) -> Decimal | None:
+        value = request.get(key)
+        return Decimal(str(value)) if posted and value is not None else None
+
+    rate = request.get("exchangeRate")
+    return PostedDocument(
+        str(request.get("documentNo") or ""),
+        str(request.get("postedDocumentNo") or ""),
+        posted=posted,
+        gst_amount=amount("gstAmount"),
+        tds_amount=amount("tdsAmount"),
+        exchange_rate=Decimal(str(rate)) if rate else None,
+    )

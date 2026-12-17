@@ -99,7 +99,9 @@ finance head), debit notes are created from "debit note" decisions, and approved
 are posted to BC. `scripts\fake_bc.ps1 fail-next-posting` tests posting failures.
 
 With your BC sandbox (B6a), approved invoices become purchase invoices in BC, created for an
-accountant to post (`ERP_POST_MODE=create`) or posted straight away (`post`). The BC setup
+accountant to post (`ERP_POST_MODE=create`) or posted straight away (`post`). From B6b debit
+notes become credit memos, each line carries its TDS section (rule table `tds_sections`), and
+imports go in their currency with the Bill of Entry and a customs-duty invoice. The BC setup
 needed and `scripts\bc_posting_check.ps1`: `docs\bc_posting.md`.
 
 ## Real BC data (B0)

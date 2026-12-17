@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.api.deps import SessionDep, SettingsDep, UserDep, require_roles
@@ -179,6 +179,56 @@ def save_bill_of_entry(
     saved: dict[str, Any] = _customs(customs.save, session, user, invoice_id, body.model_dump())
     session.commit()
     return saved
+
+
+class TdsIn(BaseModel):
+    section: str | None = Field(default=None, max_length=20)  # None/"" = no TDS on this line
+    automatic: bool = False  # back to the rule table's suggestion
+
+
+TDS_EDIT_ROLES = ("tax", "ap_manager")
+TDS_OPEN = ("needs_review", "validating", "exception", "pending_approval")
+
+
+@router.get("/invoices/{invoice_id}/tds")
+def get_tds(invoice_id: uuid.UUID, session: SessionDep, user: UserDep) -> dict[str, Any]:
+    """B6b: the TDS section of each line (suggested or set by Tax) and the TDS expected."""
+    from app.services import tds
+
+    try:
+        return tds.summary(session, user.company, invoice_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/invoices/{invoice_id}/lines/{line_no}/tds")
+def set_tds(
+    invoice_id: uuid.UUID, line_no: int, body: TdsIn, session: SessionDep, user: UserDep
+) -> dict[str, Any]:
+    """B6b: Tax changes a line's TDS section (or none, or back to automatic)."""
+    from app.services import audit, tds
+
+    if not user.has_any_role(*TDS_EDIT_ROLES):
+        raise HTTPException(status_code=403, detail="Only Tax and the AP manager can change TDS")
+    status = session.execute(
+        text("SELECT status FROM pay.invoice WHERE id = :i AND company_id = :c"),
+        {"i": invoice_id, "c": user.company.company_id},
+    ).scalar()
+    if status is None:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if status not in TDS_OPEN:
+        raise HTTPException(status_code=409, detail=f"Invoice is '{status}': TDS is fixed")
+    try:
+        result = tds.set_line(
+            session, user.company, invoice_id, line_no, body.section or None,
+            automatic=body.automatic, actor=audit.actor_for(user),
+        )  # fmt: skip
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    session.commit()
+    return result
 
 
 @router.get("/documents/{document_id}/file")

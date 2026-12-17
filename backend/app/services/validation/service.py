@@ -23,7 +23,7 @@ from app.core.users import CompanyContext
 from app.integrations.gsp.base import GstinInfo, GstPortal
 from app.rules.engine import RuleError
 from app.rules.service import decide
-from app.services import audit
+from app.services import audit, tds
 from app.services.bc_sync.mapping import gstin_problem
 from app.services.exceptions import service as exceptions
 from app.services.exceptions import sql as eq
@@ -88,6 +88,7 @@ def validate_invoice(
         {"reverse_charge": rcm > 0 or bool(invoice.reverse_charge), "rcm_tax": rcm,
          "invoice_id": invoice_id},
     )  # fmt: skip
+    tds.suggest(session, company, invoice_id)  # B6b: the TDS section of each line
     results += checks.order_checks(_order_facts(session, company, invoice, vendor))
     results += _duplicate_check(session, company, invoice)
     results += _bank_check(session, company, invoice, vendor)

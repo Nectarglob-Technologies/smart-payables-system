@@ -40,6 +40,7 @@ page 50133 "SP Posting Setup Check API"
     local procedure RunChecks()
     var
         GLSetup: Record "General Ledger Setup";
+        CompanyInfo: Record "Company Information";
         PurchSetup: Record "Purchases & Payables Setup";
         ItemCharge: Record "Item Charge";
         Location: Record Location;
@@ -83,6 +84,56 @@ page 50133 "SP Posting Setup Check API"
             until ItemCharge.Next() = 0;
         Add('item_charges', 'Item charges (for freight spread over receipts)', Charges <> '',
             'Item charges in BC: ' + Charges);
+
+        // 1.5 (B6b): TDS, exchange rates
+        if not CompanyInfo.Get() then
+            CompanyInfo.Init();
+        RecRef.GetTable(CompanyInfo);
+        Add('tan', 'Company has a TAN (needed to deduct TDS)', FieldReader.GetText(RecRef, 'T.A.N. No.') <> '',
+            'T.A.N. No. on Company Information: ' + FieldReader.GetText(RecRef, 'T.A.N. No.'));
+        Add('tds_sections', 'TDS sections set up', ListCodes('TDS Section', 'Code') <> '',
+            'TDS sections in BC: ' + ListCodes('TDS Section', 'Code'));
+        Add('exchange_rates', 'Exchange rates for foreign-currency invoices', ExchangeRates() <> '',
+            'Latest exchange rates: ' + ExchangeRates());
+    end;
+
+    local procedure ListCodes(TableName: Text; FieldName: Text): Text
+    var
+        RecRef: RecordRef;
+        TableNo: Integer;
+        FieldNo: Integer;
+        Codes: Text;
+    begin
+        TableNo := FieldReader.FindTableNo(TableName);
+        if TableNo = 0 then
+            exit('');
+        RecRef.Open(TableNo);
+        FieldNo := FieldReader.FindFieldNo(RecRef, FieldName);
+        if (FieldNo <> 0) and RecRef.FindSet() then
+            repeat
+                Codes += Format(RecRef.Field(FieldNo).Value()) + ' ';
+            until RecRef.Next() = 0;
+        RecRef.Close();
+        exit(Codes);
+    end;
+
+    local procedure ExchangeRates(): Text
+    var
+        Currency: Record Currency;
+        Rate: Record "Currency Exchange Rate";
+        Rates: Text;
+    begin
+        // "USD 85.10 (2026-12-01)": INR per unit, the latest rate of each currency
+        if Currency.FindSet() then
+            repeat
+                Rate.SetRange("Currency Code", Currency.Code);
+                if Rate.FindLast() then
+                    if Rate."Exchange Rate Amount" <> 0 then
+                        Rates += StrSubstNo('%1 %2 (%3) ', Currency.Code,
+                            Format(Round(Rate."Relational Exch. Rate Amount" / Rate."Exchange Rate Amount", 0.0001), 0, 9),
+                            Format(Rate."Starting Date", 0, 9));
+            until Currency.Next() = 0;
+        exit(Rates);
     end;
 
     local procedure Add(CheckCode: Code[50]; CheckTitle: Text; IsOK: Boolean; CheckDetail: Text)

@@ -4,6 +4,17 @@ codeunit 50124 "SP GST Reader"
     // Ledger Entries (India app; read by name, so no dependency). 0 without the India apps.
 
     procedure PostedGst(DocumentNo: Code[20]): Decimal
+    begin
+        exit(SumByDocument('Detailed GST Ledger Entry', 'GST Amount', DocumentNo));
+    end;
+
+    // 1.5 (B6b): the TDS BC deducted on a posted invoice (India TDS app's TDS Entry)
+    procedure PostedTds(DocumentNo: Code[20]): Decimal
+    begin
+        exit(SumByDocument('TDS Entry', 'TDS Amount', DocumentNo));
+    end;
+
+    local procedure SumByDocument(TableName: Text; AmountName: Text; DocumentNo: Code[20]): Decimal
     var
         RecRef: RecordRef;
         TableNo: Integer;
@@ -12,14 +23,16 @@ codeunit 50124 "SP GST Reader"
         Amount: Decimal;
         Total: Decimal;
     begin
-        TableNo := FieldReader.FindTableNo('Detailed GST Ledger Entry');
+        TableNo := FieldReader.FindTableNo(TableName);
         if TableNo = 0 then
             exit(0);
         RecRef.Open(TableNo);
         DocField := FieldReader.FindFieldNo(RecRef, 'Document No.');
-        AmountField := FieldReader.FindFieldNo(RecRef, 'GST Amount');
-        if (DocField = 0) or (AmountField = 0) then
+        AmountField := FieldReader.FindFieldNo(RecRef, AmountName);
+        if (DocField = 0) or (AmountField = 0) then begin
+            RecRef.Close();
             exit(0);
+        end;
         RecRef.Field(DocField).SetRange(DocumentNo);
         if RecRef.FindSet() then
             repeat

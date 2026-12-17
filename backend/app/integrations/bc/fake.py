@@ -474,6 +474,25 @@ class FakeBcClient:
         self._save(saved)
         return PostedDocument(record["document_no"], record["posted_no"])
 
+    def post_customs_duty(self, payload: dict[str, Any]) -> PostedDocument:
+        """B6b: the customs duty of an import (a purchase invoice to the customs vendor)."""
+        saved = self._saved()
+        for done in saved.get("customs_invoices", []):
+            if done["idempotency_key"] == payload["idempotency_key"]:
+                return PostedDocument(done["document_no"], done["posted_no"])
+        self._maybe_fail(saved)
+        number = len(saved.get("customs_invoices", [])) + 1
+        record = {
+            "idempotency_key": payload["idempotency_key"],
+            "document_no": f"PI-CD-{number:04d}",
+            "posted_no": f"PPI-CD-{number:04d}",
+            "boe_no": payload.get("boe_no"),
+            "duty": str(payload.get("duty")),
+        }
+        saved.setdefault("customs_invoices", []).append(record)
+        self._save(saved)
+        return PostedDocument(record["document_no"], record["posted_no"])
+
     def fail_next_postings(self, count: int = 1) -> None:
         """Test helper (scripts\\fake_bc.ps1 fail-next-posting): the next postings fail."""
         saved = self._saved()

@@ -1,6 +1,7 @@
 table 50122 "SP Posting Request"
 {
-    // 1.4 (B6a): a document Smart Payables asks BC to create (and post). Kept, so the same
+    // 1.4 (B6a): a document Smart Payables asks BC to create (and post): a purchase invoice,
+    // a payment hold, and from 1.5 (B6b) a credit memo. Kept, so the same
     // request (Idempotency Key) is never done twice, and errors can be read back.
     Caption = 'SP Posting Request';
     DataClassification = CustomerContent;
@@ -12,8 +13,8 @@ table 50122 "SP Posting Request"
         field(3; "Request Type"; Option)
         {
             Caption = 'Request Type';
-            OptionMembers = PurchaseInvoice,PaymentHold;
-            OptionCaption = 'Purchase Invoice,Payment Hold';
+            OptionMembers = PurchaseInvoice,PaymentHold,CreditMemo;
+            OptionCaption = 'Purchase Invoice,Payment Hold,Credit Memo';  // 1.5: CreditMemo
         }
         field(4; Payload; Blob) { Caption = 'Payload'; }
         field(5; Status; Option)
@@ -27,6 +28,9 @@ table 50122 "SP Posting Request"
         field(8; "Error Text"; Text[2048]) { Caption = 'Error Text'; }
         field(9; "GST Amount"; Decimal) { Caption = 'GST Amount'; }
         field(10; "Processed At"; DateTime) { Caption = 'Processed At'; }
+        // 1.5 (B6b): BC's rate (INR per unit of the invoice currency) and the TDS it deducted
+        field(11; "Exchange Rate"; Decimal) { Caption = 'Exchange Rate'; DecimalPlaces = 0 : 6; }
+        field(12; "TDS Amount"; Decimal) { Caption = 'TDS Amount'; }
     }
 
     keys

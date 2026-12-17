@@ -1,11 +1,14 @@
 codeunit 50122 "SP Posting Processor"
 {
-    // 1.4 (B6a): does one posting request. Run with Codeunit.Run: on any error everything it
+    // 1.4 (B6a): does one posting request (1.5, B6b: also credit memos, currency, TDS section,
+    // Bill of Entry). Run with Codeunit.Run: on any error everything it
     // did is rolled back (no half-made invoice in BC) and the error text is kept on the request.
     //
     // Purchase invoice payload (JSON, made by the Smart Payables backend):
     // {"vendorNo", "vendorInvoiceNo", "documentDate", "postingDate", "dueDate", "locationCode",
-    //  "onHold": true/false, "post": true/false,
+    //  "currencyCode" ('' = local), "onHold": true/false, "post": true/false,
+    //  "billOfEntry": {"no", "date", "value"} (imports only),
+    //  "appliesToDocNo" (credit memos: the posted invoice it reduces),
     //  "lines": [
     //    {"kind": "receipt", "receiptNo", "receiptLineNo", "quantity", "directUnitCost",
     //     "locationCode", "dimension1", "dimension2"},          <- from BC's "Get Receipt Lines"
@@ -15,6 +18,8 @@ codeunit 50122 "SP Posting Processor"
     //    {"kind": "charge", "no" (item charge), "description", "directUnitCost",
     //     "assignments": [{"receiptNo", "receiptLineNo", "share"}]}  <- share of 1
     //  ]}
+    // Every line can also carry "tdsSection", and for imports "gstAssessableValue" and
+    // "customDutyAmount". A credit memo has the same shape (vendorInvoiceNo = our debit note no.).
     // GST is calculated by BC's India tax engine from the GST group and HSN/SAC.
     TableNo = "SP Posting Request";
 
@@ -22,41 +27,59 @@ codeunit 50122 "SP Posting Processor"
     begin
         case Rec."Request Type" of
             Rec."Request Type"::PurchaseInvoice:
-                CreateInvoice(Rec);
+                CreateDocument(Rec, false);
+            Rec."Request Type"::CreditMemo:
+                CreateDocument(Rec, true);
             Rec."Request Type"::PaymentHold:
                 SetPaymentHold(Rec);
         end;
     end;
 
-    local procedure CreateInvoice(var Request: Record "SP Posting Request")
+    local procedure CreateDocument(var Request: Record "SP Posting Request"; IsCreditMemo: Boolean)
     var
         PurchHeader: Record "Purchase Header";
         PurchInvHeader: Record "Purch. Inv. Header";
+        PurchCrMemoHeader: Record "Purch. Cr. Memo Hdr.";
         Payload: JsonObject;
         Lines: JsonArray;
         LineToken: JsonToken;
         DocNo: Code[20];
-        Post: Boolean;
     begin
         if not Payload.ReadFrom(Request.GetPayload()) then
             Error('The request has no valid JSON payload.');
         PurchHeader.Init();
-        PurchHeader."Document Type" := PurchHeader."Document Type"::Invoice;
+        if IsCreditMemo then
+            PurchHeader."Document Type" := PurchHeader."Document Type"::"Credit Memo"
+        else
+            PurchHeader."Document Type" := PurchHeader."Document Type"::Invoice;
         PurchHeader.Insert(true);
         PurchHeader.Validate("Buy-from Vendor No.", GetCode(Payload, 'vendorNo'));
-        PurchHeader.Validate("Vendor Invoice No.", GetText(Payload, 'vendorInvoiceNo'));
+        if IsCreditMemo then
+            PurchHeader.Validate("Vendor Cr. Memo No.", GetText(Payload, 'vendorInvoiceNo'))
+        else
+            PurchHeader.Validate("Vendor Invoice No.", GetText(Payload, 'vendorInvoiceNo'));
         if GetDate(Payload, 'postingDate') <> 0D then
             PurchHeader.Validate("Posting Date", GetDate(Payload, 'postingDate'));
         if GetDate(Payload, 'documentDate') <> 0D then
             PurchHeader.Validate("Document Date", GetDate(Payload, 'documentDate'));
+        // 1.5: the invoice's currency ('' = local currency); BC's exchange rate on the posting date
+        if PurchHeader."Currency Code" <> GetCode(Payload, 'currencyCode') then
+            PurchHeader.Validate("Currency Code", GetCode(Payload, 'currencyCode'));
         if GetCode(Payload, 'locationCode') <> '' then
             PurchHeader.Validate("Location Code", GetCode(Payload, 'locationCode'));
         if GetDate(Payload, 'dueDate') <> 0D then
             PurchHeader.Validate("Due Date", GetDate(Payload, 'dueDate'));
         if GetBool(Payload, 'onHold') then
             PurchHeader."On Hold" := 'SPH';
+        if IsCreditMemo and (GetCode(Payload, 'appliesToDocNo') <> '') then begin
+            PurchHeader.Validate("Applies-to Doc. Type", PurchHeader."Applies-to Doc. Type"::Invoice);
+            PurchHeader.Validate("Applies-to Doc. No.", GetCode(Payload, 'appliesToDocNo'));
+        end;
         PurchHeader.Modify(true);
+        SetBillOfEntry(PurchHeader, Payload);
         DocNo := PurchHeader."No.";
+        if PurchHeader."Currency Factor" <> 0 then
+            Request."Exchange Rate" := Round(1 / PurchHeader."Currency Factor", 0.000001);
 
         if Payload.Get('lines', LineToken) then
             Lines := LineToken.AsArray();
@@ -65,19 +88,46 @@ codeunit 50122 "SP Posting Processor"
 
         Request."Document No." := DocNo;
         Request.Status := Request.Status::Created;
-        Post := GetBool(Payload, 'post');
-        if Post then begin
-            PurchHeader.Get(PurchHeader."Document Type"::Invoice, DocNo);
+        if GetBool(Payload, 'post') then begin
+            PurchHeader.Get(PurchHeader."Document Type", DocNo);
             PurchHeader.Receive := false;
+            PurchHeader.Ship := false;
             PurchHeader.Invoice := true;
             Codeunit.Run(Codeunit::"Purch.-Post", PurchHeader);
-            PurchInvHeader.SetRange("Pre-Assigned No.", DocNo);
-            PurchInvHeader.FindLast();
-            Request."Posted Document No." := PurchInvHeader."No.";
-            Request."GST Amount" := GstReader.PostedGst(PurchInvHeader."No.");
+            if IsCreditMemo then begin
+                PurchCrMemoHeader.SetRange("Pre-Assigned No.", DocNo);
+                PurchCrMemoHeader.FindLast();
+                Request."Posted Document No." := PurchCrMemoHeader."No.";
+            end else begin
+                PurchInvHeader.SetRange("Pre-Assigned No.", DocNo);
+                PurchInvHeader.FindLast();
+                Request."Posted Document No." := PurchInvHeader."No.";
+            end;
+            Request."GST Amount" := GstReader.PostedGst(Request."Posted Document No.");
+            Request."TDS Amount" := GstReader.PostedTds(Request."Posted Document No.");
             Request.Status := Request.Status::Posted;
         end;
         Request.Modify();
+    end;
+
+    local procedure SetBillOfEntry(var PurchHeader: Record "Purchase Header"; Payload: JsonObject)
+    var
+        RecRef: RecordRef;
+        Token: JsonToken;
+        Boe: JsonObject;
+    begin
+        // 1.5 (B6b): import of goods: the Bill of Entry (India GST fields, set by name)
+        if not Payload.Get('billOfEntry', Token) then
+            exit;
+        if not Token.IsObject() then
+            exit;
+        Boe := Token.AsObject();
+        RecRef.GetTable(PurchHeader);
+        FieldWriter.ValidateText(RecRef, 'Bill of Entry No.', GetText(Boe, 'no'));
+        FieldWriter.ValidateValue(RecRef, 'Bill of Entry Date', GetDate(Boe, 'date'));
+        FieldWriter.ValidateValueIfExists(RecRef, 'Bill of Entry Value', GetDecimal(Boe, 'value'));
+        RecRef.Modify(true);
+        RecRef.SetTable(PurchHeader);
     end;
 
     local procedure AddLine(var PurchHeader: Record "Purchase Header"; Line: JsonObject)
@@ -109,6 +159,7 @@ codeunit 50122 "SP Posting Processor"
                     PurchLine.Validate("Direct Unit Cost", GetDecimal(Line, 'directUnitCost'));
                     SetDimensions(PurchLine, Line);
                     PurchLine.Modify(true);
+                    SetIndiaFields(PurchLine, Line);
                 end;
             'item', 'gl', 'charge':
                 begin
@@ -150,14 +201,24 @@ codeunit 50122 "SP Posting Processor"
     var
         RecRef: RecordRef;
     begin
-        // India GST app fields, set by name (no dependency on the India apps)
-        if (GetText(Line, 'gstGroupCode') = '') and (GetText(Line, 'hsnSacCode') = '') then
+        // India GST and TDS app fields, set by name (no dependency on the India apps)
+        if (GetText(Line, 'gstGroupCode') = '') and (GetText(Line, 'hsnSacCode') = '') and
+           (GetText(Line, 'tdsSection') = '') and (GetText(Line, 'gstAssessableValue') = '')
+        then
             exit;
         RecRef.GetTable(PurchLine);
         if GetText(Line, 'gstGroupCode') <> '' then
             FieldWriter.ValidateText(RecRef, 'GST Group Code', GetText(Line, 'gstGroupCode'));
         if GetText(Line, 'hsnSacCode') <> '' then
             FieldWriter.ValidateText(RecRef, 'HSN/SAC Code', GetText(Line, 'hsnSacCode'));
+        // 1.5 (B6b): the TDS section (BC calculates the TDS) and, for imports, the values from
+        // the Bill of Entry that BC's GST on imports is calculated on
+        if GetText(Line, 'tdsSection') <> '' then
+            FieldWriter.ValidateText(RecRef, 'TDS Section Code', GetText(Line, 'tdsSection'));
+        if GetText(Line, 'gstAssessableValue') <> '' then begin
+            FieldWriter.ValidateValue(RecRef, 'GST Assessable Value', GetDecimal(Line, 'gstAssessableValue'));
+            FieldWriter.ValidateValue(RecRef, 'Custom Duty Amount', GetDecimal(Line, 'customDutyAmount'));
+        end;
         RecRef.Modify(true);
         RecRef.SetTable(PurchLine);
         PurchLine.Get(PurchLine."Document Type", PurchLine."Document No.", PurchLine."Line No.");

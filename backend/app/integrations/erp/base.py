@@ -27,6 +27,8 @@ class PostedDocument:
     posted_no: str  # the ERP's posted document number ("" while only created, B6a)
     posted: bool = True  # False: created in the ERP, an accountant posts it there (B6a)
     gst_amount: Decimal | None = None  # the GST the ERP calculated when posting (B6a)
+    tds_amount: Decimal | None = None  # the TDS the ERP deducted when posting (B6b)
+    exchange_rate: Decimal | None = None  # the ERP's rate for a foreign-currency document (B6b)
 
 
 class ErpWriter(Protocol):
@@ -36,6 +38,11 @@ class ErpWriter(Protocol):
     def post_purchase_invoice(self, payload: dict[str, Any]) -> PostedDocument: ...
 
     def create_credit_memo(self, payload: dict[str, Any]) -> PostedDocument: ...
+
+    def post_customs_duty(self, payload: dict[str, Any]) -> PostedDocument:
+        """B6b: the customs duty of an import, as a purchase invoice to the customs authority
+        spread over the goods received (adds to their cost)."""
+        ...
 
     def set_payment_hold(self, payload: dict[str, Any]) -> PostedDocument:
         """Puts a posted invoice on hold for payment in the ERP (or lifts the hold)."""

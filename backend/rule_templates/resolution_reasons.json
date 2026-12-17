@@ -280,6 +280,42 @@
             "out_noteRequired": "false"
           },
           {
+            "_id": "r_tds1",
+            "in_exceptionType": "\"tds\"",
+            "out_code": "\"TDS_CORRECTED_IN_BC\"",
+            "out_label": "\"TDS section or vendor TDS setup corrected in BC\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r_tds2",
+            "in_exceptionType": "\"tds\"",
+            "out_code": "\"TDS_BC_RIGHT\"",
+            "out_label": "\"BC's TDS is right (threshold, rate or PAN)\"",
+            "out_team": "\"tax\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "true"
+          },
+          {
+            "_id": "r_fx1",
+            "in_exceptionType": "\"exchange_rate\"",
+            "out_code": "\"RATE_ACCEPTED\"",
+            "out_label": "\"BC's exchange rate accepted\"",
+            "out_team": "\"\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
+            "_id": "r_fx2",
+            "in_exceptionType": "\"exchange_rate\"",
+            "out_code": "\"RATE_CORRECTED_IN_BC\"",
+            "out_label": "\"Exchange rate corrected in BC\"",
+            "out_team": "\"\"",
+            "out_closeAs": "\"resolved\"",
+            "out_noteRequired": "false"
+          },
+          {
             "_id": "r26",
             "in_exceptionType": "",
             "out_code": "\"OTHER\"",

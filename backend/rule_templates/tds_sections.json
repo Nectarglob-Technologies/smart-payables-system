@@ -1,0 +1,179 @@
+{
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "table",
+      "type": "decisionTableNode",
+      "name": "TDS sections (Income-tax Act 2025, section 393)",
+      "position": {
+        "x": 360,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          {
+            "id": "in_sac",
+            "name": "SAC (6 digits)",
+            "field": "sac"
+          },
+          {
+            "id": "in_sac4",
+            "name": "SAC group (4 digits)",
+            "field": "sac4"
+          },
+          {
+            "id": "in_payee",
+            "name": "Vendor is (from PAN)",
+            "field": "payee"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out_section",
+            "name": "BC TDS section code",
+            "field": "section"
+          },
+          {
+            "id": "out_nature",
+            "name": "Nature of payment",
+            "field": "nature"
+          },
+          {
+            "id": "out_rate",
+            "name": "Rate %",
+            "field": "rate"
+          },
+          {
+            "id": "out_oldSection",
+            "name": "Old section (1961 Act)",
+            "field": "oldSection"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "in_sac": "\"998311\",\"998312\",\"998321\",\"998322\",\"998331\",\"998332\",\"998333\"",
+            "in_sac4": "",
+            "in_payee": "",
+            "out_section": "\"1027\"",
+            "out_nature": "\"Fees for professional services\"",
+            "out_rate": "10",
+            "out_oldSection": "\"194J(b)\""
+          },
+          {
+            "_id": "r2",
+            "in_sac": "",
+            "in_sac4": "\"9982\"",
+            "in_payee": "",
+            "out_section": "\"1027\"",
+            "out_nature": "\"Fees for professional services (legal, accounting)\"",
+            "out_rate": "10",
+            "out_oldSection": "\"194J(b)\""
+          },
+          {
+            "_id": "r3",
+            "in_sac": "",
+            "in_sac4": "\"9983\",\"9984\"",
+            "in_payee": "",
+            "out_section": "\"1026\"",
+            "out_nature": "\"Fees for technical services\"",
+            "out_rate": "2",
+            "out_oldSection": "\"194J(a)\""
+          },
+          {
+            "_id": "r4",
+            "in_sac": "",
+            "in_sac4": "\"9954\",\"9985\",\"9987\",\"9988\",\"9965\",\"9966\",\"9967\",\"9968\"",
+            "in_payee": "\"individual\"",
+            "out_section": "\"1023\"",
+            "out_nature": "\"Payment to contractor (individual / HUF)\"",
+            "out_rate": "1",
+            "out_oldSection": "\"194C\""
+          },
+          {
+            "_id": "r5",
+            "in_sac": "",
+            "in_sac4": "\"9954\",\"9985\",\"9987\",\"9988\",\"9965\",\"9966\",\"9967\",\"9968\"",
+            "in_payee": "",
+            "out_section": "\"1024\"",
+            "out_nature": "\"Payment to contractor (others)\"",
+            "out_rate": "2",
+            "out_oldSection": "\"194C\""
+          },
+          {
+            "_id": "r6",
+            "in_sac": "",
+            "in_sac4": "\"9973\"",
+            "in_payee": "",
+            "out_section": "\"1008\"",
+            "out_nature": "\"Rent: plant and machinery\"",
+            "out_rate": "2",
+            "out_oldSection": "\"194I(a)\""
+          },
+          {
+            "_id": "r7",
+            "in_sac": "",
+            "in_sac4": "\"9972\"",
+            "in_payee": "",
+            "out_section": "\"1009\"",
+            "out_nature": "\"Rent: land, building, furniture\"",
+            "out_rate": "10",
+            "out_oldSection": "\"194I(b)\""
+          },
+          {
+            "_id": "r8",
+            "in_sac": "",
+            "in_sac4": "\"9961\",\"9962\"",
+            "in_payee": "",
+            "out_section": "\"1006\"",
+            "out_nature": "\"Commission or brokerage\"",
+            "out_rate": "2",
+            "out_oldSection": "\"194H\""
+          },
+          {
+            "_id": "r9",
+            "in_sac": "",
+            "in_sac4": "",
+            "in_payee": "",
+            "out_section": "\"\"",
+            "out_nature": "\"No TDS\"",
+            "out_rate": "0",
+            "out_oldSection": "\"\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 760,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "table",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "table",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}

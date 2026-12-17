@@ -57,6 +57,7 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 "tests/test_matching_db.py" = ["S101", "E501", "F811"]
 "tests/test_approvals_db.py" = ["S101", "E501", "F811"]
 "tests/test_itc_msme_db.py" = ["S101", "E501", "F811"]
+"tests/test_b6b_db.py" = ["S101", "E501", "F811"]
 "tests/test_end_to_end_db.py" = ["S101", "E501", "F811"]
 # A9: migrations are fixed history (never edited once applied); their SQL holds only constants
 "migrations/versions/*" = ["E501", "S608"]

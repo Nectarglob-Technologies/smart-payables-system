@@ -26,11 +26,13 @@ interface Row {
   vendor_name: string;
   invoice_no: string | null;
   vendor_credit_note_no?: string | null;
+  erp_document_no?: string | null;
 }
 
 const COLOR: Record<string, "warning" | "success" | "informative" | "subtle"> = {
   pending_approval: "warning",
   approved: "informative",
+  in_erp: "informative",
   posted: "success",
   sent_to_vendor: "success",
   vendor_credit_note_received: "success",
@@ -78,10 +80,13 @@ export default function DebitNotesPanel({ me }: { me: Me | null }) {
               <TableCell>{r.invoice_no}</TableCell>
               <TableCell style={{ textAlign: "right" }}>{formatMoney(r.total_amount)}</TableCell>
               <TableCell>
-                <Badge color={COLOR[r.status] ?? "informative"}>{r.status.replace(/_/g, " ")}</Badge>
+                <Badge color={COLOR[r.status] ?? "informative"}>
+                  {r.status === "in_erp" ? "created in BC" : r.status.replace(/_/g, " ")}
+                </Badge>
               </TableCell>
               <TableCell>
-                {r.erp_credit_memo_no ?? "—"}
+                {r.erp_credit_memo_no ??
+                  (r.erp_document_no ? `${r.erp_document_no} (to be posted in BC)` : "—")}
                 {r.vendor_credit_note_no && <Caption1> · vendor credit note {r.vendor_credit_note_no} (in GSTR-2B)</Caption1>}
               </TableCell>
               <TableCell>

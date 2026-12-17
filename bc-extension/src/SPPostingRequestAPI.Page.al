@@ -4,7 +4,7 @@ page 50132 "SP Posting Request API"
     //      {"idempotencyKey": "...", "requestType": "PurchaseInvoice", "payload": "{json}"}
     // then POST .../postingRequests({id})/Microsoft.NAV.process
     // 1.4 (B6a): Smart Payables creates (and optionally posts) purchase invoices and sets the
-    // payment hold on posted ones. A failed request keeps BC unchanged and says why.
+    // payment hold on posted ones; 1.5 (B6b) also credit memos (requestType "CreditMemo"). A failed request keeps BC unchanged and says why.
     PageType = API;
     APIPublisher = 'smartpayables';
     APIGroup = 'ap';
@@ -34,10 +34,13 @@ page 50132 "SP Posting Request API"
                         Rec.SetPayload(PayloadText);
                     end;
                 }
-                field(status; Rec.Status) { Editable = false; }
+                // 1.5: a document created here and posted later by an accountant shows as Posted
+                field(status; StatusValue) { Editable = false; }
                 field(documentNo; Rec."Document No.") { Editable = false; }
-                field(postedDocumentNo; Rec."Posted Document No.") { Editable = false; }
-                field(gstAmount; Rec."GST Amount") { Editable = false; }
+                field(postedDocumentNo; PostedNo) { Editable = false; }
+                field(gstAmount; GstAmount) { Editable = false; }
+                field(tdsAmount; TdsAmount) { Editable = false; }
+                field(exchangeRate; Rec."Exchange Rate") { Editable = false; }
                 field(errorText; Rec."Error Text") { Editable = false; }
                 field(processedAt; Rec."Processed At") { Editable = false; }
             }
@@ -45,8 +48,37 @@ page 50132 "SP Posting Request API"
     }
 
     trigger OnAfterGetRecord()
+    var
+        PurchInvHeader: Record "Purch. Inv. Header";
+        PurchCrMemoHeader: Record "Purch. Cr. Memo Hdr.";
     begin
         PayloadText := '';  // not sent back: it can be large
+        StatusValue := Rec.Status;
+        PostedNo := Rec."Posted Document No.";
+        GstAmount := Rec."GST Amount";
+        TdsAmount := Rec."TDS Amount";
+        if (Rec.Status <> Rec.Status::Created) or (Rec."Document No." = '') then
+            exit;
+        // 1.5 (B6b): created by us, posted since in BC (ERP_POST_MODE=create)?
+        case Rec."Request Type" of
+            Rec."Request Type"::PurchaseInvoice:
+                begin
+                    PurchInvHeader.SetRange("Pre-Assigned No.", Rec."Document No.");
+                    if PurchInvHeader.FindLast() then
+                        PostedNo := PurchInvHeader."No.";
+                end;
+            Rec."Request Type"::CreditMemo:
+                begin
+                    PurchCrMemoHeader.SetRange("Pre-Assigned No.", Rec."Document No.");
+                    if PurchCrMemoHeader.FindLast() then
+                        PostedNo := PurchCrMemoHeader."No.";
+                end;
+        end;
+        if PostedNo <> '' then begin
+            StatusValue := StatusValue::Posted;
+            GstAmount := GstReader.PostedGst(PostedNo);
+            TdsAmount := GstReader.PostedTds(PostedNo);
+        end;
     end;
 
     [ServiceEnabled]
@@ -76,5 +108,10 @@ page 50132 "SP Posting Request API"
     end;
 
     var
+        GstReader: Codeunit "SP GST Reader";
         PayloadText: Text;
+        PostedNo: Code[20];
+        GstAmount: Decimal;
+        TdsAmount: Decimal;
+        StatusValue: Option New,Created,Posted,Done,Failed;
 }

@@ -24,6 +24,7 @@ RULE_KEYS = (
     "match_tolerance",
     "resolution_reasons",
     "reverse_charge_services",
+    "tds_sections",
 )
 
 

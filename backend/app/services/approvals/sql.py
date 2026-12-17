@@ -198,7 +198,8 @@ FROM pay.debit_note WHERE invoice_id = :invoice_id ORDER BY created_at
 
 LIST_DEBIT_NOTES = """
 SELECT d.id, d.debit_note_no, d.debit_note_date, d.reason_summary, d.total_amount, d.status,
-       d.erp_credit_memo_no, d.sent_to_vendor_at, v.name AS vendor_name, i.invoice_no,
+       d.erp_credit_memo_no, d.erp_document_no, d.sent_to_vendor_at, v.name AS vendor_name,
+       i.invoice_no,
        d.invoice_id, d.vendor_credit_note_no, d.vendor_credit_note_date
 FROM pay.debit_note d
 JOIN pay.vendor v ON v.id = d.vendor_id
@@ -235,7 +236,7 @@ WHERE invoice_id = :invoice_id AND status = 'approved'
 
 POSTING_LINES = """
 SELECT il.id AS invoice_line_id, il.line_no, il.description, il.qty, il.unit_price,
-       il.taxable_amount,
+       il.taxable_amount, il.tds_section,
        il.hsn_sac_code, il.gst_rate, il.item_code_printed, it.erp_no AS item_no,
        a.qty_allocated, po.po_no, pl.erp_line_no AS po_line_no, pl.line_type,
        pl.gl_account_no, pl.gst_group_code, gr.receipt_no, gl.erp_line_no AS receipt_line_no
@@ -364,9 +365,46 @@ WHERE l.id = a.purchase_order_line_id
 
 DEBIT_NOTE_POSTED = """
 UPDATE pay.debit_note
-SET status = 'posted', erp_credit_memo_no = :posted_no, posted_at = now(), updated_at = now()
+SET status = 'posted', erp_credit_memo_no = :posted_no,
+    erp_document_no = COALESCE(:document_no, erp_document_no), erp_gst_amount = :gst,
+    posted_at = now(), updated_at = now()
 WHERE id = :debit_note_id
 """
+
+# B6b: credit memo created in BC (ERP_POST_MODE=create), to be posted there
+DEBIT_NOTE_IN_ERP = """
+UPDATE pay.debit_note SET status = 'in_erp', erp_document_no = :document_no, updated_at = now()
+WHERE id = :debit_note_id
+"""
+
+DEBIT_NOTES_IN_ERP = """
+SELECT id, debit_note_no FROM pay.debit_note WHERE company_id = :company_id AND status = 'in_erp'
+"""
+
+CREDIT_MEMO_LINES = """
+SELECT dl.line_no, dl.invoice_line_id, dl.description, dl.qty, dl.unit_price, dl.taxable_amount,
+       dl.gst_rate, v.variance_type
+FROM pay.debit_note_line dl LEFT JOIN pay.variance v ON v.id = dl.variance_id
+WHERE dl.debit_note_id = :debit_note_id
+ORDER BY dl.line_no
+"""
+
+# B6b: invoice lines whose quantity not received is recovered by a debit note
+RECOVERED_QUANTITY_LINES = """
+SELECT DISTINCT v.invoice_line_id
+FROM pay.variance v JOIN pay.match_run m ON m.id = v.match_run_id AND m.is_current
+WHERE m.invoice_id = :invoice_id AND v.resolution = 'debit_note' AND NOT v.within_tolerance
+  AND v.variance_type IN ('quantity', 'missing_po_line', 'missing_receipt')
+"""
+
+BILL_OF_ENTRY = "SELECT * FROM pay.bill_of_entry WHERE invoice_id = :invoice_id"
+
+BOE_IN_ERP = """
+UPDATE pay.bill_of_entry SET erp_document_no = :document_no, updated_at = now()
+WHERE invoice_id = :invoice_id
+"""
+
+SET_ERP_RATE = "UPDATE pay.invoice SET erp_exchange_rate = :rate WHERE id = :invoice_id"
 
 DEAD_FOR_COMPANY = """
 SELECT o.id FROM pay.outbox_message o

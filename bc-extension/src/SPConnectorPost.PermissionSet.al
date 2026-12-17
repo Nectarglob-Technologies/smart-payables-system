@@ -1,7 +1,7 @@
 permissionset 50121 "SP CONNECTOR POST"
 {
     // 1.4 (B6a): lets the Smart Payables backend create (and post) purchase invoices and set
-    // the payment hold. Assign to the backend's Entra app together with SP CONNECTOR READ and
+    // the payment hold; 1.5 (B6b) also credit memos. Assign to the backend's Entra app together with SP CONNECTOR READ and
     // BC's own "D365 PURCH DOC, POST" (or, in a sandbox, D365 BUS FULL ACCESS), which cover
     // posting itself including the India GST and TDS tables.
     Assignable = true;
@@ -18,6 +18,9 @@ permissionset 50121 "SP CONNECTOR POST"
         tabledata "Item Charge Assignment (Purch)" = RIMD,
         tabledata "Item Charge" = R,
         tabledata "Purch. Inv. Header" = R,
+        tabledata "Purch. Cr. Memo Hdr." = R,
+        tabledata Currency = R,
+        tabledata "Currency Exchange Rate" = R,
         tabledata "Purchases & Payables Setup" = R,
         tabledata "Vendor Ledger Entry" = RM,
         codeunit "SP Posting Processor" = X,

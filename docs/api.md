@@ -81,6 +81,8 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | Division / Location of an invoice line (B4b; all empty = automatic) | `PUT /invoices/{id}/lines/{line_no}/dimensions` `{"location_code", "dimension_1_code", "dimension_2_code"}` |
 | Vendor defaults for lines without a PO (B4b) | `PUT /vendors/{erp_no}/defaults` |
 | What we learned about a vendor; forget a lesson (B4b) | `GET /vendors/{erp_no}/learning`, `DELETE /vendors/{erp_no}/lessons/{id}` |
+| TDS per line and expected TDS (B6b) | `GET /invoices/{id}/tds` |
+| Change a line's TDS section (B6b; Tax, AP manager) | `PUT /invoices/{id}/lines/{line_no}/tds` `{"section": "1026" \| null, "automatic": false}` |
 | Bill of Entry of an import (B4) | `GET`, `PUT /invoices/{id}/bill-of-entry` `{"boe_no", "boe_date", "port_code", "assessable_value", "basic_customs_duty", "social_welfare_surcharge", "igst_paid"}` |
 
 ## Platform

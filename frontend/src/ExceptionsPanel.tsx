@@ -62,6 +62,8 @@ const TYPE_LABEL: Record<string, string> = {
   po_problem: "PO problem",
   invoice_date: "Invoice date",
   posting_failed: "Posting failed",
+  tds: "TDS",
+  exchange_rate: "Exchange rate",
   itc_risk: "ITC at risk",
   msme_due: "MSME payment due",
   other: "Other",

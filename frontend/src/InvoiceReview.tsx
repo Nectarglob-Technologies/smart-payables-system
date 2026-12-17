@@ -20,6 +20,7 @@ import {
 } from "@fluentui/react-components";
 import Workbench from "./Workbench";
 import BillOfEntry from "./BillOfEntry";
+import TdsPanel from "./TdsPanel";
 import { ApiError, deleteJson, formatDateTime, formatMoney, getBlob, getJson, hasRole, Me, openFile, postJson } from "./api";
 
 interface FieldInfo {
@@ -710,6 +711,7 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           {(detail.gst_vendor_type === "import" || (detail.header.currency ?? "INR") !== "INR") && (
             <BillOfEntry invoiceId={invoiceId} me={me} />
           )}
+          {detail.vendor && <TdsPanel invoiceId={invoiceId} status={detail.status} me={me} />}
           {(detail.dimensions?.warnings ?? []).map((w, i) => (
             <MessageBar key={`dim${i}`} intent="warning">
               <MessageBarBody>{w}</MessageBarBody>

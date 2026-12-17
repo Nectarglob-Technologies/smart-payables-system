@@ -3,7 +3,8 @@
 `bc-extension\` is the part of Smart Payables that runs **inside** Business Central. It
 publishes twelve **read-only** APIs (eight in version 1.0) that the backend sync reads (fields: `docs\bc_api_contract.md`).
 From version 1.4 it also has one API that **writes**: it creates (and optionally posts) purchase
-invoices for approved invoices (`docs\bc_posting.md`). Everything else stays read-only. Customers will install this extension;
+invoices for approved invoices, and from 1.5 credit memos for debit notes
+(`docs\bc_posting.md`). Everything else stays read-only. Customers will install this extension;
 `bc-test-data\` is for development only.
 
 | API (entity set) | BC table | Page |
@@ -20,8 +21,16 @@ invoices for approved invoices (`docs\bc_posting.md`). Everything else stays rea
 | `openPurchaseInvoices` (1.1) | Vendor Ledger Entry (open invoices) | 50129 |
 | `itemUnitsOfMeasure` (1.2) | Item Unit of Measure | 50130 |
 | `locations` (1.3) | Location (with the India fields State Code and GST Registration No.) | 50131 |
-| `postingRequests` (1.4, **writes**) | SP Posting Request (table 50122) → Purchase Header/Line | 50132 |
-| `postingSetupChecks` (1.4) | Temporary checks (table 50123): LCY, number series, GST, item charges | 50133 |
+| `postingRequests` (1.4, **writes**; 1.5: credit memos) | SP Posting Request (table 50122) → Purchase Header/Line | 50132 |
+| `postingSetupChecks` (1.4) | Temporary checks (table 50123): LCY, number series, GST, item charges; 1.5: TAN, TDS sections, exchange rates | 50133 |
+
+Version 1.5.0.0 (B6b) adds the request type `CreditMemo` (applied to the posted invoice), the
+invoice currency (BC's exchange rate comes back as `exchangeRate`), the TDS section on each
+line, the Bill of Entry (header) and GST assessable value / custom duty (lines) for imports,
+and `tdsAmount` (TDS Entry) on `postingRequests` and `postedPurchaseInvoices`. A request created
+here and posted later by an accountant now reads back as `Posted` with its posted no. The setup
+check adds the TAN, the TDS sections and the latest exchange rates. India fields are still set
+by name (*TDS Section Code*, *Bill of Entry No.*, *GST Assessable Value*, …).
 
 Version 1.4.0.0 (B6a) adds the posting request API. The backend sends one request per approved
 invoice (or payment hold) with a unique key and calls its action `process`; codeunit 50122
@@ -79,7 +88,7 @@ On BC's **Microsoft Entra Applications** page, open the backend's app (see
 | `SP CONNECTOR READ` | The ten APIs and the tables they read (incl. vendor ledger, payment terms) |
 | `D365 READ` | Read access to the India GST tables, which this extension doesn't name |
 | `SP CONNECTOR POST` (1.4) | The posting request API and the tables it writes |
-| `D365 PURCH DOC, POST` (1.4) | Create and post purchase invoices |
+| `D365 PURCH DOC, POST` (1.4) | Create and post purchase invoices and credit memos |
 
 ## Test it
 

@@ -190,6 +190,23 @@ Use fresh copies: `scripts\make_samples.ps1 -Copy BC`.
 | Hold | Put a payment hold on an approved invoice before it is sent | BC's invoice has On Hold = SPH |
 | Not yet | A USD import (sample IMP) approved | Sending waits: "imports in a foreign currency are sent to BC from B6b on" |
 
+## TDS, credit memos, imports (B6b): try it on the screen (fake BC)
+
+`scripts\switch_env.ps1 fake`, fresh copies: `scripts\make_samples.ps1 -Copy D,E,F,IMP`.
+
+| Try | How | Expect |
+|---|---|---|
+| TDS suggested | Upload the copy of D (Bright IT, IT support ₹60,000) → open it | **TDS** box: line 1 "1026 · Fees for technical services · 2%", *suggested*; expected TDS ₹1,200 |
+| Tax changes it | Log in as neha@example.com (Tax) → same invoice → choose 1027 | "set by Tax", expected ₹6,000; ↶ → back to 1026 |
+| Freight on goods | Upload the copy of E | Rod: No TDS; Freight: 1024 contractor 2% (₹50) |
+| Credit memo | Copy of F → Resolve the differences → price → Debit note → approve invoice and debit note | Debit notes tab: posted, BC credit memo PPCM-… |
+| Import | Copy of IMP → exchange rate 84.25 → Bill of Entry (as in B4a) → approve | Posted; the fake BC also got a customs-duty invoice (PPI-CD-…) for basic duty + surcharge |
+
+With your BC sandbox (after the setup in `docs\bc_posting.md` 8–11), repeat D, F and IMP with
+`switch_env.ps1 bc`: BC's purchase invoice has the TDS Section Code on the line; the credit memo
+is applied to the posted invoice; the USD invoice uses BC's rate (more than 2% off → an
+exchange-rate exception for the AP manager); the customs vendor gets an invoice for the duty.
+
 ## Changing the data in tests
 
 ```python

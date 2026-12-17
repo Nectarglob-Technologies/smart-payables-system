@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     erp_post_mode: Literal["create", "post"] = "create"
     bc_item_charge_no: str = ""  # item charge for freight spread over receipts (B2), e.g. P-FREIGHT
     bc_charge_gl_account: str = ""  # G/L account for charges/lines with no PO line, e.g. 5410
+    # B6b: quantity billed but not received (recovered by a debit note): booked here and cleared
+    # by the credit memo; empty = BC_CHARGE_GL_ACCOUNT
+    bc_difference_gl_account: str = ""
+    bc_customs_vendor_no: str = ""  # vendor for customs duty on imports (the customs authority)
+    bc_customs_charge_no: str = ""  # item charge for customs duty, e.g. P-CUSTOMS
 
     # Near-real-time BC changes (B0): BC calls this public HTTPS address (e.g. a Cloudflare
     # tunnel to scripts\run_webhook.ps1 on port 8001) when a record changes. Empty = polling only.

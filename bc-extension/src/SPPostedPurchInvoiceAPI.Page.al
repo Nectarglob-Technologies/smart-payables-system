@@ -37,6 +37,7 @@ page 50128 "SP Posted Purch. Invoice API"
                 // 1.4 (B6a): the draft invoice number it was posted from, and BC's GST on it
                 field(preAssignedNo; PreAssignedNo) { }
                 field(gstAmount; GstAmount) { }
+                field(tdsAmount; TdsAmount) { }  // 1.5 (B6b)
                 field(lastModifiedDateTime; Rec.SystemModifiedAt) { }
             }
         }
@@ -48,10 +49,13 @@ page 50128 "SP Posted Purch. Invoice API"
         Closed := not Rec.Open;
         PreAssignedNo := '';
         GstAmount := 0;
+        TdsAmount := 0;
         if PurchInvHeader.Get(Rec."Document No.") then begin
             PreAssignedNo := PurchInvHeader."Pre-Assigned No.";
-            if PreAssignedNo <> '' then  // only ours: invoices created from a draft
+            if PreAssignedNo <> '' then begin  // only ours: invoices created from a draft
                 GstAmount := GstReader.PostedGst(Rec."Document No.");
+                TdsAmount := GstReader.PostedTds(Rec."Document No.");
+            end;
         end;
     end;
 
@@ -65,4 +69,5 @@ page 50128 "SP Posted Purch. Invoice API"
         GstReader: Codeunit "SP GST Reader";
         PreAssignedNo: Code[20];
         GstAmount: Decimal;
+        TdsAmount: Decimal;
 }

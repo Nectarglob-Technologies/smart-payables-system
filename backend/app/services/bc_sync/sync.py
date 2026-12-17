@@ -346,21 +346,52 @@ class BcSync:
             if row is None:
                 continue
             draft, gst = row.pop("pre_assigned_no"), row.pop("gst_amount")
-            if draft and self._finish_created(draft, row["posted_no"], gst):
+            tds = row.pop("tds_amount", None)
+            if draft and self._finish_created(draft, row["posted_no"], gst, tds):
                 result.records_written += 1
             if self._first(q.UPDATE_INVOICE_PAYMENT, company_id=self.connection.company_id, **row):
                 result.records_written += 1
+        result.records_written += self._finish_credit_memos(result)
 
-    def _finish_created(self, draft_no: str, posted_no: str, gst: Any) -> bool:
-        """B6a: an invoice we created in BC (ERP_POST_MODE=create) was posted there."""
+    def _company(self) -> Any:
         from app.core.users import CompanyContext
-        from app.services.approvals import posting  # (posting doesn't import the sync)
 
         row = self._first(q.COMPANY_OF_CONNECTION, company_id=self.connection.company_id)
-        if row is None:
+        return None if row is None else CompanyContext(row.tenant_id, row.id, row.name)
+
+    def _finish_created(self, draft_no: str, posted_no: str, gst: Any, tds: Any = None) -> bool:
+        """B6a: an invoice we created in BC (ERP_POST_MODE=create) was posted there."""
+        from app.services.approvals import posting  # (posting doesn't import the sync)
+
+        company = self._company()
+        if company is None:
             return False
-        company = CompanyContext(row.tenant_id, row.id, row.name)
-        return posting.finish_from_erp(self.session, company, draft_no, posted_no, gst)
+        return posting.finish_from_erp(self.session, company, draft_no, posted_no, gst, tds)
+
+    def _finish_credit_memos(self, result: StepResult) -> int:
+        """B6b: credit memos we created in BC (ERP_POST_MODE=create) that were posted there:
+        asked from the connector's posting requests (only while some are waiting)."""
+        from app.services.approvals import posting
+        from app.services.approvals import sql as aq
+
+        ask = getattr(self.client, "posting_request", None)
+        company = self._company()
+        if ask is None or company is None:
+            return 0
+        done = 0
+        for note in self.session.execute(
+            text(aq.DEBIT_NOTES_IN_ERP), {"company_id": company.company_id}
+        ).all():
+            try:
+                request = ask(f"create_credit_memo:{note.id}")
+            except Exception as exc:  # BC busy or an older connector: try again next sync
+                result.warnings.append(f"credit memo of {note.debit_note_no}: {exc}")
+                continue
+            if request and posting.finish_credit_memo_from_erp(
+                self.session, company, note.id, request
+            ):
+                done += 1
+        return done
 
     def _sync_goods_receipts(self, result: StepResult, mode: SyncMode) -> None:
         vendors = self._ids(q.VENDOR_IDS)

@@ -143,6 +143,20 @@
             "out_severity": "\"medium\""
           },
           {
+            "_id": "r_tds",
+            "in_exceptionType": "\"tds\"",
+            "out_assignedRole": "\"tax\"",
+            "out_slaHours": "48",
+            "out_severity": "\"high\""
+          },
+          {
+            "_id": "r_exchange_rate",
+            "in_exceptionType": "\"exchange_rate\"",
+            "out_assignedRole": "\"ap_manager\"",
+            "out_slaHours": "48",
+            "out_severity": "\"low\""
+          },
+          {
             "_id": "r13",
             "in_exceptionType": "",
             "out_assignedRole": "\"ap_manager\"",

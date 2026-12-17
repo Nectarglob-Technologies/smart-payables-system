@@ -1,4 +1,5 @@
-"""B6a: creating purchase invoices in a real BC (connector 1.4), against a mocked BC."""
+"""B6a/B6b: creating purchase invoices and credit memos in a real BC (connector 1.4/1.5),
+against a mocked BC."""
 
 import json
 from typing import Any
@@ -75,10 +76,13 @@ class PostingBc:
                 "id": "r1", "status": status, "documentNo": "PI-0042",
                 "postedDocumentNo": "PPI-0042" if status == "Posted" else "",
                 "gstAmount": 19440 if status == "Posted" else 0, "errorText": self.fail,
+                "tdsAmount": 1200 if status == "Posted" else 0,
+                "exchangeRate": 85.1234 if self.created[-1]["currency"] else 0,
             })  # fmt: skip
         if request.method == "POST":
             body = json.loads(request.content)
-            self.created.append({**body, "post": json.loads(body["payload"])["post"]})
+            sent = json.loads(body["payload"])
+            self.created.append({**body, "post": sent["post"], "currency": sent["currencyCode"]})
             return httpx.Response(201, json={"id": "r1"})
         return httpx.Response(200, json={"value": self.existing})
 
@@ -133,12 +137,124 @@ def test_bcs_refusal_is_a_posting_error() -> None:
         _client(PostingBc(fail="Vendor SP-V001 is blocked")).post_purchase_invoice(PAYLOAD)
 
 
-def test_missing_settings_and_foreign_currency_are_refused_before_bc() -> None:
+def test_missing_settings_are_refused_before_bc() -> None:
     with pytest.raises(BcPostingError, match="BC_ITEM_CHARGE_NO"):
         _client(PostingBc(), bc_item_charge_no="").post_purchase_invoice(PAYLOAD)
     with pytest.raises(BcPostingError, match="BC_CHARGE_GL_ACCOUNT"):
         _client(PostingBc(), bc_charge_gl_account="").post_purchase_invoice(PAYLOAD)
-    with pytest.raises(BcPostingError, match="USD"):
-        _client(PostingBc()).post_purchase_invoice(PAYLOAD | {"currency": "USD"})
-    with pytest.raises(BcPostingError, match="B6b"):
-        _client(PostingBc()).create_credit_memo({"debit_note_no": "DN-1"})
+    with pytest.raises(BcPostingError, match="BC_CUSTOMS_VENDOR_NO and BC_CUSTOMS_CHARGE_NO"):
+        _client(PostingBc()).post_customs_duty(CUSTOMS)
+
+
+# ------------------------------------------------------------------ B6b
+
+IMPORT: dict[str, Any] = PAYLOAD | {
+    "idempotency_key": "post_purchase_invoice:imp",
+    "vendor_no": "SP-V006",
+    "currency": "USD",
+    "payment_hold": False,
+    "bill_of_entry": {"no": "2345678", "date": "2026-11-20", "value": "850000.00"},
+    "lines": [
+        {"invoice_line_no": 1, "type": "item", "item_no": "SP-PLATE", "description": "Plate",
+         "unit_cost": "100.00", "qty": "100", "receipt_no": "GRN-809", "receipt_line_no": 10000,
+         "gst_assessable_value": "850000.00", "custom_duty_amount": "93500.00",
+         "dimensions": None},
+    ],
+}  # fmt: skip
+
+CUSTOMS: dict[str, Any] = {
+    "idempotency_key": "post_customs_duty:imp",
+    "boe_no": "2345678",
+    "boe_date": "2026-11-20",
+    "posting_date": "2026-12-17",
+    "location_code": "PUNE",
+    "duty": "93500.00",
+    "description": "Customs duty, Bill of Entry 2345678",
+    "assignments": [{"receipt_no": "GRN-809", "receipt_line_no": 10000, "share": "1.00000"}],
+}
+
+
+def test_foreign_currency_uses_bcs_rate_and_sends_the_bill_of_entry() -> None:
+    bc = PostingBc()
+    doc = _client(bc).post_purchase_invoice(IMPORT)
+    sent = json.loads(bc.created[0]["payload"])
+    assert sent["currencyCode"] == "USD"
+    assert sent["billOfEntry"] == {"no": "2345678", "date": "2026-11-20", "value": "850000.00"}
+    line = sent["lines"][0]
+    assert (line["gstAssessableValue"], line["customDutyAmount"]) == ("850000.00", "93500.00")
+    assert str(doc.exchange_rate) == "85.1234"
+    inr = json.loads(_sent(PAYLOAD)["payload"])
+    assert inr["currencyCode"] == "" and "billOfEntry" not in inr  # '' = BC's local currency
+
+
+def test_tds_section_goes_on_every_line_kind_and_tds_comes_back() -> None:
+    lines = [line | {"tds_section": "1024"} for line in PAYLOAD["lines"]]
+    bc = PostingBc()
+    doc = _client(bc, erp_post_mode="post").post_purchase_invoice(PAYLOAD | {"lines": lines})
+    sent = json.loads(bc.created[0]["payload"])
+    assert [line.get("tdsSection") for line in sent["lines"]] == ["1024"] * 4
+    assert str(doc.tds_amount) == "1200"
+
+
+def test_credit_memo_is_applied_to_the_posted_invoice() -> None:
+    bc = PostingBc()
+    memo = {
+        "idempotency_key": "create_credit_memo:dn1",
+        "vendor_no": "SP-V001",
+        "debit_note_no": "DN/26-27/0001",
+        "vendor_invoice_no": "DN/26-27/0001",
+        "invoice_date": "2026-12-17",
+        "posting_date": "2026-12-17",
+        "applies_to_posted_no": "PPI-0042",
+        "currency": "INR",
+        "location_code": "PUNE",
+        "lines": [
+            {"type": "charge", "description": "Price difference on Rod", "qty": "1",
+             "unit_cost": "2000.00", "receipt_no": None, "item_no": "SP-ROD12",
+             "assignments": [{"receipt_no": "GRN-501", "receipt_line_no": 10000,
+                              "share": "1.00000"}]},
+            {"type": "difference", "description": "Plate not received", "qty": "1",
+             "unit_cost": "12000.00", "receipt_no": None, "item_no": "SP-PLATE",
+             "hsn": "7208", "gst_group_code": "SP-G18"},
+        ],
+    }  # fmt: skip
+    doc = _client(bc, bc_difference_gl_account="5420").create_credit_memo(memo)
+    assert doc.document_no == "PI-0042" and not doc.posted
+    assert bc.created[0]["requestType"] == "CreditMemo"
+    sent = json.loads(bc.created[0]["payload"])
+    assert sent["appliesToDocNo"] == "PPI-0042" and sent["vendorInvoiceNo"] == "DN/26-27/0001"
+    charge, difference = sent["lines"]
+    assert charge["kind"] == "charge" and charge["no"] == "P-FREIGHT"
+    assert difference["kind"] == "gl" and difference["no"] == "5420"
+    assert difference["gstGroupCode"] == "SP-G18"
+    # without BC_DIFFERENCE_GL_ACCOUNT, the charges account
+    bc2 = PostingBc()
+    _client(bc2).create_credit_memo(memo)
+    assert json.loads(bc2.created[0]["payload"])["lines"][1]["no"] == "5410"
+
+
+def test_customs_duty_is_an_item_charge_on_the_customs_vendor() -> None:
+    bc = PostingBc()
+    client = _client(bc, bc_customs_vendor_no="SP-CUSTOMS", bc_customs_charge_no="P-CUSTOMS")
+    client.post_customs_duty(CUSTOMS)
+    sent = json.loads(bc.created[0]["payload"])
+    assert sent["vendorNo"] == "SP-CUSTOMS" and sent["vendorInvoiceNo"] == "2345678"
+    assert sent["currencyCode"] == "" and sent["post"] is False
+    (line,) = sent["lines"]
+    assert (line["kind"], line["no"], line["directUnitCost"]) == ("charge", "P-CUSTOMS", "93500.00")
+    with pytest.raises(BcPostingError, match="no goods receipt"):
+        client.post_customs_duty(CUSTOMS | {"assignments": []})
+
+
+def test_posting_request_says_whether_a_created_document_was_posted() -> None:
+    bc = PostingBc(existing=[{"id": "r0", "status": "Failed"},
+                             {"id": "r1", "status": "Posted", "postedDocumentNo": "PCM-7"}])  # fmt: skip
+    found = _client(bc).posting_request("create_credit_memo:dn1")
+    assert found is not None and found["postedDocumentNo"] == "PCM-7"
+    assert _client(PostingBc()).posting_request("x") is None
+
+
+def _sent(payload: dict[str, Any]) -> dict[str, Any]:
+    bc = PostingBc()
+    _client(bc).post_purchase_invoice(payload)
+    return bc.created[0]
