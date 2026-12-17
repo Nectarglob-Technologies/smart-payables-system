@@ -32,8 +32,8 @@ class Result:
     line_id: uuid.UUID | None = None
 
 
-def passed(code: str, message: str, **details: Any) -> Result:
-    return Result(code, "pass", message, details=details or None)
+def passed(code: str, message: str, *, line_id: Any = None, **details: Any) -> Result:
+    return Result(code, "pass", message, details=details or None, line_id=line_id)
 
 
 def warned(code: str, message: str, **details: Any) -> Result:
@@ -41,9 +41,15 @@ def warned(code: str, message: str, **details: Any) -> Result:
 
 
 def failed(
-    code: str, message: str, exception_type: str, severity: str = "high", **details: Any
+    code: str,
+    message: str,
+    exception_type: str,
+    severity: str = "high",
+    *,
+    line_id: Any = None,
+    **details: Any,
 ) -> Result:
-    return Result(code, "fail", message, severity, exception_type, details or None)
+    return Result(code, "fail", message, severity, exception_type, details or None, line_id)
 
 
 def skipped(code: str, message: str) -> Result:
@@ -59,6 +65,16 @@ class VendorFacts:
     gstins: frozenset[str]
     is_blocked: bool = False
     e_invoice_applicable: bool = False  # B1: set on the vendor card in BC
+    gst_type: str = "registered"  # B4: registered, composite, unregistered, import, exempted, sez
+
+
+@dataclass(frozen=True)
+class RcmService:
+    """B4: a service under reverse charge (rule table reverse_charge_services)."""
+
+    service: str
+    rate: Decimal  # GST % we pay
+    forward_allowed: bool = False  # the vendor may charge GST instead (GTA at 12%)
 
 
 RateRange = tuple[date, date | None, Decimal]  # from, to (None = still in force), GST %
@@ -72,16 +88,182 @@ class GstFacts:
     gstin_info: GstinInfo | None  # GST portal answer for the invoice's vendor GSTIN
     rates: dict[str, list[RateRange]] = field(default_factory=dict)  # HSN/SAC -> rates
     pan_codes: tuple[str, ...] = ()  # B3: vendor unknown, but these BC codes share its PAN
+    rcm: dict[str, RcmService] = field(default_factory=dict)  # B4: SAC (6 digits) -> service
+    boe: Any = None  # B4: the Bill of Entry linked to an import invoice
 
 
 # ------------------------------------------------------------------ GST
 
 
+def vendor_type(f: GstFacts) -> str:
+    return f.vendor.gst_type if f.vendor is not None else "registered"
+
+
 def gst_checks(f: GstFacts) -> list[Result]:
+    """B4: the checks depend on the vendor's GST type (from BC)."""
+    kind = vendor_type(f)
+    if kind == "import":
+        return [*_vendor_checks(f), *_import_checks(f), _totals_check(f)]
+    if kind == "unregistered":
+        out = [*_vendor_checks(f), _no_gst_check(f, kind)]
+        return [*out, *_rcm_checks(f), _totals_check(f)]
+    if kind in ("composite", "exempted"):
+        out = [*_vendor_checks(f), *_gstin_checks(f), _buyer_check(f), _no_gst_check(f, kind)]
+        return [*out, _totals_check(f), _irn_check(f)]
     out = [*_vendor_checks(f), *_gstin_checks(f), _buyer_check(f), _tax_type_check(f)]
     out += _rate_checks(f)
+    out += _rcm_checks(f)
     out.append(_totals_check(f))
     out.append(_irn_check(f))
+    return out
+
+
+# ------------------------------------------------------------------ vendor types (B4)
+
+
+def _taxes(obj: Any) -> Decimal:
+    return sum(
+        (Decimal(getattr(obj, k, 0) or 0) for k in ("cgst_amount", "sgst_amount", "igst_amount")),
+        Decimal(0),
+    )
+
+
+NO_GST_WORDS = {
+    "composite": "A composition dealer",
+    "exempted": "An exempted supplier",
+    "unregistered": "An unregistered vendor",
+}
+
+
+def _no_gst_check(f: GstFacts, kind: str) -> Result:
+    charged = _taxes(f.invoice)
+    who = NO_GST_WORDS[kind]
+    if charged:
+        return failed(
+            "gst_vendor_type",
+            f"{who} can't charge GST (Rs {charged} on the invoice): it can't be claimed; "
+            "ask for a bill of supply without GST",
+            "gst",
+            "high",
+            vendor_type=kind,
+        )
+    note = (
+        "; the invoice shows a GSTIN: update the vendor in BC"
+        if kind == "unregistered" and f.invoice.vendor_gstin
+        else ""
+    )
+    if note:
+        return warned("gst_vendor_type", f"{who}: no GST charged{note}", vendor_type=kind)
+    return passed("gst_vendor_type", f"{who}: no GST charged, none claimed", vendor_type=kind)
+
+
+def _is_service(hsn: str | None) -> bool:
+    return bool(hsn) and str(hsn).startswith("99")
+
+
+def _import_checks(f: GstFacts) -> list[Result]:
+    inv = f.invoice
+    out: list[Result] = []
+    charged = _taxes(inv)
+    if charged:
+        out.append(
+            failed(
+                "gst_import",
+                f"A foreign supplier doesn't charge Indian GST (Rs {charged} on the invoice): "
+                "for goods the IGST is paid at customs",
+                "gst",
+                "high",
+            )
+        )
+    else:
+        out.append(passed("gst_import", "Import: no GSTIN and no GST on the invoice"))
+    currency = getattr(inv, "currency", "INR") or "INR"
+    if currency != "INR" and Decimal(getattr(inv, "exchange_rate", 1) or 1) == 1:
+        out.append(warned("exchange_rate", f"Billed in {currency}: the exchange rate is still 1"))
+    goods = [line for line in f.lines if not _is_service(line.hsn_sac_code)]
+    if goods:
+        boe = f.boe
+        if boe is None:
+            out.append(
+                failed(
+                    "bill_of_entry",
+                    "Imported goods: link the Bill of Entry (number, date, IGST paid at customs) "
+                    "so the GST credit can be claimed",
+                    "gst",
+                    "medium",
+                )
+            )
+        else:
+            out.append(
+                passed(
+                    "bill_of_entry",
+                    f"Bill of Entry {boe.boe_no} of {boe.boe_date:%d-%m-%Y}: IGST paid "
+                    f"Rs {boe.igst_paid} (the GST credit), customs duty "
+                    f"Rs {Decimal(boe.basic_customs_duty) + Decimal(boe.social_welfare_surcharge)}",
+                )
+            )
+    return [*out, *_rcm_checks(f)]
+
+
+def rcm_lines(f: GstFacts) -> list[tuple[Any, RcmService]]:
+    """Lines under reverse charge: the services in the rule table, and every imported service
+    (import of services: we pay IGST)."""
+    out = []
+    for line in f.lines:
+        code = str(line.hsn_sac_code or "")
+        found = f.rcm.get(code[:6])
+        if found is None and vendor_type(f) == "import" and _is_service(code):
+            on = f.invoice.invoice_date
+            rate = rate_for(code, on, f.rates) if on else None
+            found = RcmService("Imported service", rate[1] if rate else Decimal(18))
+        if found is not None:
+            out.append((line, found))
+    return out
+
+
+def rcm_tax(f: GstFacts) -> Decimal:
+    """GST we pay ourselves under reverse charge (lines where the vendor charged none)."""
+    total = Decimal(0)
+    for line, svc in rcm_lines(f):
+        if not _taxes(line):
+            total += (Decimal(line.taxable_amount or 0) * svc.rate / 100).quantize(Decimal("0.01"))
+    return total
+
+
+def _rcm_checks(f: GstFacts) -> list[Result]:
+    out = []
+    for line, svc in rcm_lines(f):
+        label = f"Line {line.line_no}: {svc.service}"
+        charged = _taxes(line)
+        if charged and svc.forward_allowed and vendor_type(f) == "registered":
+            out.append(
+                passed(
+                    "reverse_charge",
+                    f"{label}: the vendor charged GST (forward charge)",
+                    line_id=line.id,
+                )  # fmt: skip
+            )
+        elif charged:
+            out.append(
+                failed(
+                    "reverse_charge",
+                    f"{label} is under reverse charge: the vendor shouldn't charge GST "
+                    f"(Rs {charged}); we pay it ourselves",
+                    "gst",
+                    "medium",
+                    line_id=line.id,
+                )
+            )
+        else:
+            tax = (Decimal(line.taxable_amount or 0) * svc.rate / 100).quantize(Decimal("0.01"))
+            out.append(
+                passed(
+                    "reverse_charge",
+                    f"{label}: reverse charge, we pay GST {_pct(svc.rate)} = Rs {tax}",
+                    line_id=line.id,
+                    rcm_tax=str(tax),
+                )
+            )
     return out
 
 
@@ -206,6 +388,12 @@ def _tax_type_check(f: GstFacts) -> Result:
     if not vendor_state or not place:
         return skipped("tax_type", "Vendor state or place of supply unknown")
     cgst, sgst, igst = inv.cgst_amount or 0, inv.sgst_amount or 0, inv.igst_amount or 0
+    if vendor_type(f) == "sez":  # B4: supplies from an SEZ are inter-state: IGST only
+        if cgst or sgst:
+            return failed("tax_type", "Supply from an SEZ unit: needs IGST, not CGST + SGST", "gst")
+        return passed("tax_type", "Supply from an SEZ unit with IGST")
+    if not _taxes(inv) and f.rcm and rcm_lines(f):
+        return passed("tax_type", "No GST charged: reverse charge")
     if vendor_state == place:
         if igst or cgst != sgst:
             return failed(
@@ -244,6 +432,8 @@ def _rate_checks(f: GstFacts) -> list[Result]:
     on = f.invoice.invoice_date
     for line in f.lines:
         label = f"Line {line.line_no}"
+        if str(line.hsn_sac_code or "")[:6] in f.rcm and not _taxes(line):
+            continue  # B4: reverse charge, checked by _rcm_checks
         if not line.hsn_sac_code:
             out.append(
                 Result("line_rate", "warn", f"{label}: no HSN/SAC code", "low", line_id=line.id)

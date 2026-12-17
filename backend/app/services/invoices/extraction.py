@@ -207,6 +207,16 @@ def save_result(
         },
     )
 
+    session.execute(
+        text(q.SET_KIND),
+        {
+            "invoice_id": invoice_id,
+            "currency": n.currency(f("currency").value) or "INR",
+            "reverse_charge": n.yes(f("reverse_charge").value),
+            "handwritten": result.handwritten,
+        },
+    )
+
     for name, fld in result.fields.items():
         shown = n.mask_account(account) if name == "bank_account_no" else fld.value
         _field(

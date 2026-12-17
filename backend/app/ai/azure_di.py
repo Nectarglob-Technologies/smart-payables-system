@@ -53,6 +53,7 @@ class AzureInvoiceExtractor:
             result.document_kind, result.fields, result.lines, provider=result.provider,
             model_id=result.model_id or self.model_id, pages=result.pages,
             qr_token=result.qr_token, notes=tuple(notes), raw=data,
+            handwritten=result.handwritten,
         )  # fmt: skip
 
     def analyze(self, content: bytes, *, filename: str) -> dict[str, Any]:

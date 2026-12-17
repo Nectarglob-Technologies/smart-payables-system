@@ -1,0 +1,88 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /Encoding /WinAnsiEncoding /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /Encoding /WinAnsiEncoding /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 2675 >>
+stream
+BT 0 g /F2 16.0 Tf 40.00 790.00 Td (Hamburg Precision Tools GmbH) Tj ET
+BT 0 g /F1 9.0 Tf 40.00 774.00 Td (Hafenstrasse 14, 20457 Hamburg, Germany) Tj ET
+BT 0 g /F2 14.0 Tf 417.80 790.00 Td (COMMERCIAL INVOICE) Tj ET
+0.60 w 40.00 750.00 m 555.00 750.00 l S
+BT 0 g /F2 9.0 Tf 340.00 734.00 Td (Invoice No:) Tj ET
+BT 0 g /F1 9.0 Tf 430.00 734.00 Td (HPT-2026-0098) Tj ET
+BT 0 g /F2 9.0 Tf 340.00 721.00 Td (Date:) Tj ET
+BT 0 g /F1 9.0 Tf 430.00 721.00 Td (18 November 2026) Tj ET
+BT 0 g /F2 9.0 Tf 340.00 708.00 Td (Due Date:) Tj ET
+BT 0 g /F1 9.0 Tf 430.00 708.00 Td (18 December 2026) Tj ET
+BT 0 g /F2 9.0 Tf 340.00 695.00 Td (PO Ref:) Tj ET
+BT 0 g /F1 9.0 Tf 430.00 695.00 Td (PO-1011) Tj ET
+BT 0 g /F2 9.0 Tf 340.00 682.00 Td (Currency:) Tj ET
+BT 0 g /F1 9.0 Tf 430.00 682.00 Td (USD) Tj ET
+BT 0 g /F2 9.0 Tf 40.00 734.00 Td (Bill To:) Tj ET
+BT 0 g /F1 9.0 Tf 40.00 721.00 Td (Smart Payables Test Co) Tj ET
+BT 0 g /F1 9.0 Tf 40.00 708.00 Td (Unit, Pune, Maharashtra) Tj ET
+BT 0 g /F2 9.0 Tf 40.00 695.00 Td (GSTIN: ) Tj ET
+BT 0 g /F1 9.0 Tf 76.00 695.00 Td (27AABCS1234K1ZG) Tj ET
+0.60 w 40.00 646.00 515.00 16.00 re S
+BT 0 g /F2 8.5 Tf 44.00 651.00 Td (#) Tj ET
+BT 0 g /F2 8.5 Tf 62.00 651.00 Td (Description) Tj ET
+BT 0 g /F2 8.5 Tf 262.00 651.00 Td (HSN/SAC) Tj ET
+BT 0 g /F2 8.5 Tf 315.72 651.00 Td (Qty) Tj ET
+BT 0 g /F2 8.5 Tf 336.00 651.00 Td (UOM) Tj ET
+BT 0 g /F2 8.5 Tf 385.96 651.00 Td (Rate) Tj ET
+BT 0 g /F2 8.5 Tf 429.06 651.00 Td (Taxable) Tj ET
+BT 0 g /F2 8.5 Tf 472.00 651.00 Td (GST) Tj ET
+BT 0 g /F2 8.5 Tf 522.44 651.00 Td (Amount) Tj ET
+BT 0 g /F1 9.0 Tf 44.00 632.00 Td (1) Tj ET
+BT 0 g /F1 9.0 Tf 62.00 632.00 Td (Carbide end mill 10mm \(SP-MILL10\)) Tj ET
+BT 0 g /F1 9.0 Tf 262.00 632.00 Td (820770) Tj ET
+BT 0 g /F1 9.0 Tf 336.00 632.00 Td (PCS) Tj ET
+BT 0 g /F1 9.0 Tf 472.00 632.00 Td (0%) Tj ET
+BT 0 g /F1 9.0 Tf 319.92 632.00 Td (50) Tj ET
+BT 0 g /F1 9.0 Tf 382.32 632.00 Td (42.00) Tj ET
+BT 0 g /F1 9.0 Tf 427.24 632.00 Td (2,100.00) Tj ET
+BT 0 g /F1 9.0 Tf 518.24 632.00 Td (2,100.00) Tj ET
+0.60 w 40.00 622.00 515.00 24.00 re S
+BT 0 g /F1 9.0 Tf 400.00 602.00 Td (Taxable value) Tj ET
+BT 0 g /F1 9.0 Tf 518.24 602.00 Td (2,100.00) Tj ET
+0.60 w 390.00 598.00 m 555.00 598.00 l S
+BT 0 g /F2 9.0 Tf 400.00 585.00 Td (Grand Total \(USD\)) Tj ET
+BT 0 g /F2 9.0 Tf 518.24 585.00 Td (2,100.00) Tj ET
+BT 0 g /F2 9.0 Tf 40.00 559.00 Td (Bank details) Tj ET
+BT 0 g /F1 9.0 Tf 40.00 546.00 Td (IBAN DE89 3704 0044 0532 0130 00 ∑ SWIFT COBADEFFXXX) Tj ET
+BT 0 g /F1 9.0 Tf 411.36 533.00 Td (For Hamburg Precision Tools GmbH) Tj ET
+BT 0.45 g /F1 7.0 Tf 40.00 40.00 Td (Computer-generated sample for software testing. Fictional data.  SP-SAMPLE:IMP) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Title (COMMERCIAL INVOICE HPT-2026-0098) /Producer (Smart Payables samples) >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000320 00000 n 
+0000000456 00000 n 
+0000003183 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 7 0 R >>
+startxref
+3281
+%%EOF

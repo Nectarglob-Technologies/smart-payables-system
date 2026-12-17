@@ -15,15 +15,15 @@ def test_counts_match_docs() -> None:
     counts = {e: len(list(fake.fetch(e))) for e in BcEntity}
     assert counts == {
         BcEntity.COMPANY_GST_REGISTRATIONS: 2,
-        BcEntity.VENDORS: 5,
-        BcEntity.VENDOR_BANK_ACCOUNTS: 5,
-        BcEntity.ITEMS: 6,
-        BcEntity.ITEM_UNITS_OF_MEASURE: 9,  # each item's base unit + MT, BOX, BOX (B2)
+        BcEntity.VENDORS: 7,  # + import supplier, transporter (B4)
+        BcEntity.VENDOR_BANK_ACCOUNTS: 6,
+        BcEntity.ITEMS: 7,
+        BcEntity.ITEM_UNITS_OF_MEASURE: 10,  # each item's base unit + MT, BOX, BOX (B2)
         BcEntity.LOCATIONS: 2,  # PUNE, BLR (B3)
-        BcEntity.PURCHASE_ORDERS: 10,
-        BcEntity.PURCHASE_ORDER_LINES: 12,
-        BcEntity.PURCHASE_RECEIPTS: 10,
-        BcEntity.PURCHASE_RECEIPT_LINES: 12,
+        BcEntity.PURCHASE_ORDERS: 13,  # + PO-1011..1013 (B4)
+        BcEntity.PURCHASE_ORDER_LINES: 15,
+        BcEntity.PURCHASE_RECEIPTS: 13,
+        BcEntity.PURCHASE_RECEIPT_LINES: 15,
         BcEntity.POSTED_PURCHASE_INVOICES: 0,  # until something is posted (A7/A8)
         BcEntity.OPEN_PURCHASE_INVOICES: 0,
     }

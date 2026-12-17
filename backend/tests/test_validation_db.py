@@ -315,3 +315,60 @@ def test_pass_on_close_with_reason_and_ageing(
     row = next(r for r in closed["rows"] if r["id"] == exc.id)
     assert row["reason"] == "PO raised or corrected in BC"
     assert any(g["name"] == row["reason"] for g in closed["by_reason"])
+
+
+# ------------------------------------------------------------------ B4a
+
+
+def test_import_needs_its_bill_of_entry(
+    session: Session, storage: LocalFolderStorage, company: CompanyContext
+) -> None:
+    from app.services.invoices import customs
+
+    seed_default_rules(session)
+    invoice_id = _invoice_id(session, _upload_and_read(session, storage, company, "IMP"))
+    priya = _user(session, company, "priya@example.com")
+    with pytest.raises(review.ReviewError):  # billed in USD: the exchange rate is needed
+        review.submit(session, priya, invoice_id)
+    review.correct_field(session, priya, invoice_id, "exchange_rate", "84.25", bank_key=KEY)
+    review.submit(session, priya, invoice_id)
+    _validate(session, company, invoice_id)
+    assert set(_open(session, invoice_id)) == {"gst"}  # the Bill of Entry is missing
+
+    neha = _user(session, company, "neha@example.com")
+    customs.save(
+        session,
+        neha,
+        invoice_id,
+        {"boe_no": "4471901", "boe_date": "2026-11-19", "port_code": "INNSA1",
+         "assessable_value": "177000", "basic_customs_duty": "17700",
+         "social_welfare_surcharge": "1770", "igst_paid": "35395"},
+    )  # fmt: skip
+    _validate(session, company, invoice_id)
+    assert _open(session, invoice_id) == {}
+    assert _status(session, invoice_id).status == "validating"
+
+
+def test_transporter_freight_is_reverse_charge_and_handwritten_is_flagged(
+    session: Session, storage: LocalFolderStorage, company: CompanyContext
+) -> None:
+    freight = _submitted(session, storage, company, "RCM")
+    _validate(session, company, freight)
+    row = session.execute(
+        text("SELECT reverse_charge, rcm_tax_amount FROM pay.invoice WHERE id = :i"),
+        {"i": freight},
+    ).one()
+    assert row.reverse_charge and row.rcm_tax_amount == 400  # GTA 5% of Rs 8,000
+    outcome = session.execute(
+        text(
+            "SELECT outcome FROM pay.validation_result WHERE invoice_id = :i "
+            "AND check_code = 'reverse_charge'"
+        ),
+        {"i": freight},
+    ).scalar_one()
+    assert outcome == "pass"
+
+    handwritten = _invoice_id(session, _upload_and_read(session, storage, company, "HW"))
+    detail = review.detail(session, company, handwritten)
+    assert detail["is_handwritten"]
+    assert any("Handwritten" in c["message"] for c in detail["checks"])

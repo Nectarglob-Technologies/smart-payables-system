@@ -70,6 +70,9 @@ Json = dict[str, Any]
 
 # (field, label pattern, labels that must NOT match). First match wins, so order matters.
 HEADER_LABELS: tuple[tuple[str, str, str | None], ...] = (
+    # B4: "Currency: USD"; "Tax payable on reverse charge: Yes"
+    ("currency", r"^currency(\s*code)?$|^invoice\s*currency$", None),
+    ("reverse_charge", r"\breverse\s*charge\b", None),
     ("due_date", r"\bdue\s*date\b|\bpayment\s*due\b", None),
     ("invoice_date",
      r"\b(invoice|inv|bill|document|doc)\.?\s*(date|dt)\b|^dated?$|^dt$",
@@ -332,10 +335,13 @@ class _Interpreter:
         self.line_taxes()  # needs the header taxes and the lines
         self.consistency()  # last: do the numbers add up?
         kind = self.kind_from_qr or kind
+        handwritten = handwritten_share(self.doc.r) >= HANDWRITTEN_SHARE
+        if handwritten:
+            self.notes.append("Mostly handwritten: check every value")
         return ExtractedInvoice(
             kind, self.fields, self.lines, provider=PROVIDER,
             model_id=self.doc.r.get("modelId"), pages=len(self.doc.pages) or None,
-            qr_token=self.qr_token, notes=tuple(self.notes),
+            qr_token=self.qr_token, notes=tuple(self.notes), handwritten=handwritten,
         )  # fmt: skip
 
     # --- labelled values
@@ -989,3 +995,20 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv))
+
+
+# ------------------------------------------------------------------ handwriting (B4)
+
+HANDWRITTEN_SHARE = 0.3  # this much of the text handwritten -> a handwritten bill
+
+
+def handwritten_share(result: dict[str, Any]) -> float:
+    """Share of the text Azure marked as handwritten (styles[].isHandwritten)."""
+    total = len(result.get("content") or "")
+    if not total:
+        return 0.0
+    written = 0
+    for style in result.get("styles") or []:
+        if style.get("isHandwritten"):
+            written += sum(int(span.get("length") or 0) for span in style.get("spans") or [])
+    return min(written / total, 1.0)

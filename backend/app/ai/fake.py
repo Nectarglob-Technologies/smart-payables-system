@@ -58,5 +58,11 @@ def _read(sample: Sample) -> ExtractedInvoice:
         )
     kind: DocumentKind = "invoice" if sample.is_invoice else "not_an_invoice"
     return ExtractedInvoice(
-        kind, fields, lines, provider="fake", model_id=f"fake-{sample.code}", pages=1
+        kind,
+        fields,
+        lines,
+        provider="fake",
+        model_id=f"fake-{sample.code}",
+        pages=1,
+        handwritten=sample.handwritten,
     )

@@ -25,7 +25,10 @@ def test_amounts_add_up(code: str) -> None:
     lines = [line_amounts(sample, line) for line in sample.lines]
     assert sum((a.taxable for a in lines), Decimal(0)) == t.taxable
     assert t.taxable + t.cgst + t.sgst + t.igst + t.round_off == t.grand_total
-    assert (t.cgst == 0) != (t.igst == 0)  # either CGST+SGST or IGST
+    if sample.is_import or sample.reverse_charge:
+        assert t.cgst == t.sgst == t.igst == 0  # B4: no GST on the invoice
+    else:
+        assert (t.cgst == 0) != (t.igst == 0)  # either CGST+SGST or IGST
 
 
 def test_worked_example_total() -> None:

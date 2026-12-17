@@ -18,7 +18,13 @@ from app.db import platform_sql as q
 from app.rules import engine
 
 TEMPLATES_DIR = BACKEND_DIR / "rule_templates"
-RULE_KEYS = ("approval_matrix", "exception_routing", "match_tolerance", "resolution_reasons")
+RULE_KEYS = (
+    "approval_matrix",
+    "exception_routing",
+    "match_tolerance",
+    "resolution_reasons",
+    "reverse_charge_services",
+)
 
 
 @dataclass(frozen=True)

@@ -78,7 +78,9 @@ the AI (`AI_PROVIDER=fake` for now), then review, correct and submit.
 See `docs\validation.md`. Submitted invoices are checked automatically (GST, duplicates,
 bank change); problems become exceptions on the Exceptions tab for the right team. B3 adds
 PO, date, GST-credit-deadline and place-of-supply checks, reason codes for closing, passing an
-exception on, and the **Ageing** view (needs BC connector 1.3.0.0 for locations).
+exception on, and the **Ageing** view (needs BC connector 1.3.0.0 for locations). B4a adds
+vendor types from BC (import with Bill of Entry and exchange rate, unregistered, composition,
+exempted, SEZ), reverse charge (rule table) and handwritten bills.
 
 ## Matching
 

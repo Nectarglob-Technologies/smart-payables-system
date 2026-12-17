@@ -19,6 +19,7 @@ import {
   TableRow,
 } from "@fluentui/react-components";
 import Workbench from "./Workbench";
+import BillOfEntry from "./BillOfEntry";
 import { ApiError, deleteJson, formatDateTime, formatMoney, getBlob, getJson, hasRole, Me, openFile, postJson } from "./api";
 
 interface FieldInfo {
@@ -73,6 +74,9 @@ interface Detail {
   extraction_confidence: number | null;
   duplicate_of: { invoice_id: string; invoice_no: string } | null;
   vendor_match?: "gstin" | "pan" | "name" | "manual" | null;
+  gst_vendor_type?: string | null; // B4
+  is_handwritten?: boolean;
+  rcm_tax_amount?: string | null;
   irn_status?: string | null;
   reading?: { model: string | null; notes: string[] };
   can_edit: boolean;
@@ -414,6 +418,13 @@ const VENDOR_MATCH: Record<string, string> = {
   name: "vendor found by name: please confirm",
   manual: "vendor chosen by a person",
 };
+const VENDOR_TYPE: Record<string, string> = {
+  import: "Import (foreign supplier: no GST on the invoice, IGST at customs)",
+  unregistered: "Unregistered (no GST; reverse charge for some services)",
+  composite: "Composition dealer (can't charge GST)",
+  exempted: "Exempted (no GST)",
+  sez: "SEZ unit (IGST only)",
+};
 const QR_STATUS: Record<string, string> = {
   verified: "e-invoice QR signature verified",
   invalid: "e-invoice QR signature INVALID",
@@ -428,6 +439,9 @@ const HEADER: [string, string][] = [
   ["vendor_gstin", "Vendor GSTIN"],
   ["buyer_gstin", "Our GSTIN (buyer)"],
   ["place_of_supply", "Place of supply (state code)"],
+  ["currency", "Currency (INR, USD, EUR …)"],
+  ["exchange_rate", "Exchange rate (₹ per 1 unit of the currency)"],
+  ["reverse_charge", "Reverse charge (Yes / No)"],
 ];
 const AMOUNTS: [string, string][] = [
   ["taxable_amount", "Taxable value"],
@@ -644,6 +658,24 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           {["validating", "exception", "pending_approval"].includes(detail.status) && (
             <Workbench invoiceId={invoiceId} me={me} onChanged={load} />
           )}
+          {detail.is_handwritten && (
+            <MessageBar intent="warning">
+              <MessageBarBody>Handwritten bill: compare every value with the image before submitting.</MessageBarBody>
+            </MessageBar>
+          )}
+          {detail.gst_vendor_type && detail.gst_vendor_type !== "registered" && (
+            <Caption1>
+              Vendor type in BC: <b>{VENDOR_TYPE[detail.gst_vendor_type] ?? detail.gst_vendor_type}</b>
+            </Caption1>
+          )}
+          {Number(detail.rcm_tax_amount ?? 0) > 0 && (
+            <Caption1>
+              Reverse charge: we pay GST of ₹{formatMoney(detail.rcm_tax_amount ?? "0")} ourselves (not to the vendor).
+            </Caption1>
+          )}
+          {(detail.gst_vendor_type === "import" || (detail.header.currency ?? "INR") !== "INR") && (
+            <BillOfEntry invoiceId={invoiceId} me={me} />
+          )}
           {detail.can_edit && detail.checks.map((c, i) => (
             <MessageBar key={i} intent={c.level === "error" ? "error" : c.level === "warning" ? "warning" : "info"}>
               <MessageBarBody>{c.message}</MessageBarBody>
@@ -676,7 +708,7 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           <Subtitle2>Invoice</Subtitle2>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>{HEADER.map(([n, l]) => box(n, l))}</div>
 
-          <Subtitle2>Amounts (₹)</Subtitle2>
+          <Subtitle2>Amounts ({(detail.header.currency ?? "INR") === "INR" ? "₹" : detail.header.currency})</Subtitle2>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>{AMOUNTS.map(([n, l]) => box(n, l))}</div>
 
           <Subtitle2>Bank details on the invoice</Subtitle2>

@@ -182,6 +182,7 @@ def map_vendor(record: BcRecord) -> Mapped:
     return {
         "erp_id": record_id(record),
         "erp_no": number,
+        "gst_vendor_type": gst_vendor_type(record.get("gstVendorType"), gstin),
         "name": text(record.get("displayName")) or number,
         "pan": pan,
         "email": optional_text(record.get("email")),
@@ -192,6 +193,27 @@ def map_vendor(record: BcRecord) -> Mapped:
         "gstin": gstin,
         "gstin_state": gstin[:2] if gstin else None,
     }, warnings
+
+
+GST_VENDOR_TYPES = {
+    "registered": "registered",
+    "composite": "composite",
+    "composition": "composite",
+    "unregistered": "unregistered",
+    "import": "import",
+    "exempted": "exempted",
+    "exempt": "exempted",
+    "sez": "sez",
+}
+
+
+def gst_vendor_type(value: Any, gstin: str | None) -> str:
+    """B4: BC's "GST Vendor Type"; blank (or unknown) = registered when the vendor has a
+    GSTIN, else unregistered."""
+    found = GST_VENDOR_TYPES.get(text(value).lower().replace(" ", ""))
+    if found:
+        return found
+    return "registered" if gstin else "unregistered"
 
 
 MSME_CATEGORIES = {"micro": "micro", "small": "small", "medium": "medium"}

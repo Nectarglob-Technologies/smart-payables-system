@@ -101,7 +101,20 @@ VENDORS = [
         "27AAHFD2468L1Z3",
         "accounts@deccantraders.example",
     ),
+    # B4: a foreign supplier (no PAN, no GSTIN; billed in USD) and a goods transport agency
+    # whose freight is under reverse charge
+    ("SP-V006", "Hamburg Precision Tools GmbH", "", "", "", "export@hpt.example"),
+    (
+        "SP-V007",
+        "Shree Ganesh Roadlines",
+        "MH",
+        "AAKFS7788N",
+        "27AAKFS7788N1Z0",
+        "office@ganeshroadlines.example",
+    ),
 ]
+# B4: BC's "GST Vendor Type" (blank = Registered)
+VENDOR_GST_TYPES = {"SP-V006": "Import"}
 
 # MSME details (A8): category, Udyam no., activity, written payment agreement, payment days.
 # Shree Packaging: micro manufacturer (covered); Bright IT: small service provider (covered);
@@ -120,6 +133,7 @@ BANK_ACCOUNTS = [
     ("SP-V003", "Bright IT - Test Bank", "30123456789", "SPTB0000303"),
     ("SP-V004", "Shree Packaging - Test Bank", "20987654321100", "SPTB0000404"),
     ("SP-V005", "Deccan Traders - Test Bank", "112233445566", "SPTB0000505"),
+    ("SP-V007", "Shree Ganesh Roadlines - Test Bank", "667788990011", "SPTB0000707"),
 ]
 
 # B2: other units an item is bought in (item, unit, base units in it): rod by the tonne,
@@ -145,6 +159,7 @@ ITEMS = [
         "SP-G5",
     ),  # 5% since 22-09-2025
     ("SP-ITSUP", "IT support services", "HOUR", "Service", "998313", "SP-S18"),
+    ("SP-MILL10", "Carbide end mill 10mm", "PCS", "Inventory", "820770", "SP-G18"),  # B4
 ]
 
 
@@ -206,7 +221,28 @@ ORDERS: list[tuple[str, str, str, str, list[Line]]] = [
         "2026-11-10",
         [Line("SP-ROD12", "15000", "15000", "62")],
     ),  # X-BIG: over 10 lakh
+    # B4: imported end mills (in USD), road freight under reverse charge, cartons (handwritten)
+    ("PO-1011", "SP-V006", "K", "2026-11-11", [Line("SP-MILL10", "50", "50", "42")]),
+    (
+        "PO-1012",
+        "SP-V007",
+        "L",
+        "2026-11-12",
+        [
+            Line(
+                gl_account="50200",
+                qty="1",
+                received="1",
+                cost="8000",
+                description="Road freight Pune - Mumbai",
+                hsn="996511",
+            )
+        ],
+    ),
+    ("PO-1013", "SP-V004", "M", "2026-11-13", [Line("SP-CARTON", "500", "500", "18")]),
 ]
+# B4: orders not in rupees
+ORDER_CURRENCY = {"PO-1011": "USD"}
 
 # receipt number, order, delivery challan, posting date, [(order line no, qty, qty invoiced)]
 RECEIPTS: list[tuple[str, str, str, str, list[tuple[int, str, str]]]] = [
@@ -220,6 +256,9 @@ RECEIPTS: list[tuple[str, str, str, str, list[tuple[int, str, str]]]] = [
     ("GRN-804", "PO-1008", "DC-804", "2026-11-15", [(10000, "2000", "0")]),
     ("GRN-805", "PO-1009", "DC-805", "2026-11-16", [(10000, "20", "0")]),
     ("GRN-806", "PO-1010", "DC-806", "2026-11-17", [(10000, "15000", "0")]),
+    ("GRN-807", "PO-1011", "BOE-4471901", "2026-11-20", [(10000, "50", "0")]),
+    ("GRN-808", "PO-1012", "LR-4471", "2026-11-20", [(10000, "1", "0")]),
+    ("GRN-809", "PO-1013", "DC-809", "2026-11-21", [(10000, "500", "0")]),
 ]
 
 
@@ -579,7 +618,7 @@ class FakeBcClient:
                     "displayName": name,
                     "panNo": pan,
                     "gstRegistrationNo": gstin,
-                    "gstVendorType": "Registered",
+                    "gstVendorType": VENDOR_GST_TYPES.get(number, "Registered"),
                     "stateCode": state,
                     "email": email,
                     "phoneNumber": "+91 20 0000 0000",
@@ -626,7 +665,7 @@ class FakeBcClient:
                     "vendorOrderNo": f"SP-TEST-{tag}",
                     "orderDate": order_date,
                     "status": "Released",
-                    "currencyCode": "",
+                    "currencyCode": ORDER_CURRENCY.get(number, ""),
                     "amountExcludingTax": amount,
                 },
             )

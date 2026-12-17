@@ -104,12 +104,12 @@ def _count(session: Session, table: str, company_id: uuid.UUID) -> int:
 
 
 EXPECTED = {
-    "vendor": 5,
-    "item": 6,
-    "purchase_order": 10,
-    "purchase_order_line": 12,
-    "goods_receipt": 10,
-    "goods_receipt_line": 12,
+    "vendor": 7,  # B4: + the import supplier (SP-V006) and the transporter (SP-V007)
+    "item": 7,
+    "purchase_order": 13,
+    "purchase_order_line": 15,
+    "goods_receipt": 13,
+    "goods_receipt_line": 15,
 }
 
 
@@ -215,7 +215,7 @@ def test_new_receipt_updates_received_quantity(
         {"c": bc_connection.company_id},
     ).scalar_one()
     assert received == Decimal(40)
-    assert _count(session, "goods_receipt", bc_connection.company_id) == 11
+    assert _count(session, "goods_receipt", bc_connection.company_id) == 14  # 13 + this one
 
 
 def test_full_sync_closes_orders_gone_from_bc(
@@ -283,6 +283,6 @@ def test_dimensions_are_copied_and_quality_report_runs(
     ).all()
     assert [(r.code, r.gst_state_code) for r in locations] == [("BLR", "29"), ("PUNE", "27")]
     report = quality.report(session, bc_connection.company_id)
-    assert report["totals"]["vendors"] == 5
+    assert report["totals"]["vendors"] == 7  # B4: + the import supplier and the transporter
     assert report["errors"] == 0, [c for c in report["checks"] if c["count"]]
     assert {c["code"] for c in report["checks"]} >= {"pan_several_vendors", "vendor_no_bank"}

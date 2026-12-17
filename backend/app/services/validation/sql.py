@@ -34,7 +34,7 @@ SELECT erp_no FROM pay.vendor WHERE company_id = :company_id AND pan = :pan ORDE
 GET_LINES = "SELECT * FROM pay.invoice_line WHERE invoice_id = :invoice_id ORDER BY line_no"
 
 GET_VENDOR = """
-SELECT v.id, v.erp_no, v.name, v.pan, v.is_blocked, v.e_invoice_applicable,
+SELECT v.id, v.erp_no, v.name, v.pan, v.is_blocked, v.e_invoice_applicable, v.gst_vendor_type,
        COALESCE(array_agg(CAST(g.gstin AS text)) FILTER (WHERE g.gstin IS NOT NULL),
                 CAST('{}' AS text[])) AS gstins
 FROM pay.vendor v LEFT JOIN pay.vendor_gstin g ON g.vendor_id = v.id
@@ -43,6 +43,14 @@ GROUP BY v.id
 """
 
 SET_VENDOR = "UPDATE pay.invoice SET vendor_id = :vendor_id WHERE id = :invoice_id"
+
+# B4: the Bill of Entry of an import, and the GST we pay under reverse charge
+BILL_OF_ENTRY = "SELECT * FROM pay.bill_of_entry WHERE invoice_id = :invoice_id"
+
+SET_REVERSE_CHARGE = """
+UPDATE pay.invoice SET reverse_charge = :reverse_charge, rcm_tax_amount = :rcm_tax
+WHERE id = :invoice_id
+"""
 
 RATES_FOR = """
 SELECT hsn_sac_code, gst_rate, effective_from, effective_to

@@ -87,6 +87,13 @@ LIMIT 1
 
 # B1: the PAN (printed, or inside the GSTIN) when the GSTIN isn't on file, e.g. a new state
 # registration. Several vendor codes can share a PAN: the most similar name comes first.
+# B4: currency, "reverse charge: yes" printed, handwritten bill
+SET_KIND = """
+UPDATE pay.invoice
+SET currency = :currency, reverse_charge = :reverse_charge, is_handwritten = :handwritten
+WHERE id = :invoice_id
+"""
+
 FIND_VENDORS_BY_PAN = """
 SELECT id, name,
        CASE WHEN CAST(:name AS text) IS NULL THEN 0
@@ -204,7 +211,8 @@ LIMIT :limit
 
 GET_INVOICE = """
 SELECT i.*, v.erp_no AS vendor_no, v.name AS vendor_name, d.original_filename,
-       d.content_type, d.status AS document_status, g.gstin AS buyer_registration_gstin
+       d.content_type, d.status AS document_status, g.gstin AS buyer_registration_gstin,
+       v.gst_vendor_type
 FROM pay.invoice i
 LEFT JOIN pay.vendor v ON v.id = i.vendor_id
 LEFT JOIN pay.document d ON d.id = i.document_id

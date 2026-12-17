@@ -139,6 +139,48 @@ def invoice_detail(invoice_id: uuid.UUID, session: SessionDep, user: UserDep) ->
     return data
 
 
+class BillOfEntryIn(BaseModel):
+    boe_no: str
+    boe_date: date
+    port_code: str | None = None
+    assessable_value: Decimal = Decimal(0)
+    basic_customs_duty: Decimal = Decimal(0)
+    social_welfare_surcharge: Decimal = Decimal(0)
+    igst_paid: Decimal = Decimal(0)
+
+
+def _customs(fn: Any, *args: Any) -> Any:
+    from app.services.invoices import customs
+
+    try:
+        return fn(*args)
+    except customs.CustomsError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/invoices/{invoice_id}/bill-of-entry")
+def get_bill_of_entry(
+    invoice_id: uuid.UUID, session: SessionDep, user: UserDep
+) -> dict[str, Any] | None:
+    """B4: the Bill of Entry of an import (None if not entered yet)."""
+    from app.services.invoices import customs
+
+    result: dict[str, Any] | None = _customs(customs.get, session, user, invoice_id)
+    return result
+
+
+@router.put("/invoices/{invoice_id}/bill-of-entry")
+def save_bill_of_entry(
+    invoice_id: uuid.UUID, body: BillOfEntryIn, session: SessionDep, user: UserDep
+) -> dict[str, Any]:
+    """B4: link the Bill of Entry (customs): the IGST paid on it is the GST credit."""
+    from app.services.invoices import customs
+
+    saved: dict[str, Any] = _customs(customs.save, session, user, invoice_id, body.model_dump())
+    session.commit()
+    return saved
+
+
 @router.get("/documents/{document_id}/file")
 def document_file(
     document_id: uuid.UUID, session: SessionDep, settings: SettingsDep, user: UserDep

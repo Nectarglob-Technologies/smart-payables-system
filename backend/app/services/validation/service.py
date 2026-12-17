@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.core.users import CompanyContext
 from app.integrations.gsp.base import GstinInfo, GstPortal
+from app.rules.engine import RuleError
+from app.rules.service import decide
 from app.services import audit
 from app.services.bc_sync.mapping import gstin_problem
 from app.services.exceptions import service as exceptions
@@ -75,9 +77,17 @@ def validate_invoice(
     facts = checks.GstFacts(
         invoice, lines, vendor, gstin_info, _rates(session, lines),
         _pan_codes(session, company, invoice) if vendor is None else (),
+        _rcm_services(session, company, lines),
+        session.execute(text(q.BILL_OF_ENTRY), {"invoice_id": invoice_id}).first(),
     )  # fmt: skip
 
     results = checks.gst_checks(facts)
+    rcm = checks.rcm_tax(facts)  # B4: GST we pay ourselves under reverse charge
+    session.execute(
+        text(q.SET_REVERSE_CHARGE),
+        {"reverse_charge": rcm > 0 or bool(invoice.reverse_charge), "rcm_tax": rcm,
+         "invoice_id": invoice_id},
+    )  # fmt: skip
     results += checks.order_checks(_order_facts(session, company, invoice, vendor))
     results += _duplicate_check(session, company, invoice)
     results += _bank_check(session, company, invoice, vendor)
@@ -191,7 +201,30 @@ def _vendor(session: Session, vendor_id: uuid.UUID | None) -> checks.VendorFacts
         frozenset(row.gstins or []),
         row.is_blocked,
         bool(getattr(row, "e_invoice_applicable", False)),
+        str(getattr(row, "gst_vendor_type", None) or "registered"),
     )
+
+
+def _rcm_services(
+    session: Session, company: CompanyContext, lines: Sequence[Any]
+) -> dict[str, checks.RcmService]:
+    """B4: which of the invoice's SAC codes are under reverse charge (rule table
+    reverse_charge_services)."""
+    out: dict[str, checks.RcmService] = {}
+    for code in {str(line.hsn_sac_code or "")[:6] for line in lines}:
+        if not code.startswith("99"):
+            continue
+        try:
+            row = decide(session, company.company_id, "reverse_charge_services", {"sac": code})
+        except (LookupError, RuleError):
+            return {}
+        if isinstance(row, dict) and row.get("reverseCharge"):
+            out[code] = checks.RcmService(
+                str(row.get("service") or "Reverse charge service"),
+                Decimal(str(row.get("gstRate") or 0)),
+                bool(row.get("forwardChargeAllowed")),
+            )
+    return out
 
 
 def _order_facts(

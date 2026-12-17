@@ -59,6 +59,32 @@ def _code(value: str | None) -> str | None:
     return n.clean_code(value)
 
 
+def _currency(value: str | None) -> str:
+    """B4: 'USD', '$', 'Rs' -> ISO code; empty = rupees."""
+    if not n.clean(value):
+        return "INR"
+    found = n.currency(value)
+    if found is None:
+        raise ValueError("a currency code like INR, USD, EUR")
+    return found
+
+
+def _rate(value: str | None) -> Decimal:
+    """B4: rupees per 1 unit of the invoice's currency; empty = 1."""
+    rate = n.parse_number(value)
+    if rate is None:
+        if n.clean(value):
+            raise ValueError("a number, e.g. 84.25")
+        return Decimal(1)
+    if rate <= 0:
+        raise ValueError("must be more than 0")
+    return rate
+
+
+def _yes_no(value: str | None) -> bool:
+    return n.yes(value)
+
+
 def _hsn(value: str | None) -> str | None:
     code = n.clean_code(value)
     if code and (not code.isdigit() or len(code) > 8):
@@ -84,6 +110,10 @@ HEADER_FIELDS: dict[str, tuple[str, Parser]] = {
     "round_off": ("round_off", n.parse_money),
     "grand_total": ("grand_total", n.parse_money),
     "bank_ifsc": ("bank_ifsc", _code),
+    # B4
+    "currency": ("currency", _currency),
+    "exchange_rate": ("exchange_rate", _rate),
+    "reverse_charge": ("reverse_charge", _yes_no),
 }
 LINE_FIELDS: dict[str, tuple[str, Parser]] = {
     "description": ("description", _text),
@@ -173,11 +203,33 @@ def checks(
         out.append(
             Check("warning", "vendor_no", "Vendor not found among BC vendors: pick the vendor")
         )
-    if not invoice.vendor_gstin:
+    # B4: foreign and unregistered vendors have no GSTIN; imports don't show ours either
+    vendor_type = getattr(invoice, "gst_vendor_type", None) or "registered"
+    if getattr(invoice, "is_handwritten", False):
+        out.append(Check("info", None, "Handwritten bill: check every value against the image"))
+    currency = getattr(invoice, "currency", "INR") or "INR"
+    if currency != "INR" and Decimal(getattr(invoice, "exchange_rate", 1) or 1) == 1:
+        out.append(
+            Check(
+                "error",
+                "exchange_rate",
+                f"Billed in {currency}: enter the exchange rate (rupees per 1 {currency})",
+            )
+        )
+    if vendor_type in ("import", "unregistered"):
+        if invoice.vendor_gstin:
+            out.append(
+                Check(
+                    "warning",
+                    "vendor_gstin",
+                    f"The vendor is '{vendor_type}' in BC but the invoice shows a GSTIN",
+                )
+            )
+    elif not invoice.vendor_gstin:
         out.append(Check("warning", "vendor_gstin", "Vendor GSTIN is missing"))
     elif problem := gstin_problem(invoice.vendor_gstin):
         out.append(Check("warning", "vendor_gstin", f"Vendor GSTIN looks wrong: {problem}"))
-    if invoice.buyer_gst_registration_id is None:
+    if invoice.buyer_gst_registration_id is None and vendor_type != "import":
         out.append(
             Check("warning", "buyer_gstin", "Buyer GSTIN is not one of our GST registrations")
         )
@@ -334,6 +386,9 @@ def detail(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> 
         "content_type": inv.content_type,
         "vendor": {"vendor_no": inv.vendor_no, "name": inv.vendor_name} if inv.vendor_no else None,
         "supply_type": inv.supply_type,
+        "gst_vendor_type": getattr(inv, "gst_vendor_type", None),  # B4
+        "is_handwritten": bool(getattr(inv, "is_handwritten", False)),
+        "rcm_tax_amount": getattr(inv, "rcm_tax_amount", None),
         "extraction_confidence": float(inv.extraction_confidence)
         if inv.extraction_confidence is not None
         else None,
@@ -776,4 +831,6 @@ def _shown(value: Any) -> str | None:
         return None
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
     return str(value)

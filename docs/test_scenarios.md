@@ -59,6 +59,9 @@ except the poor scan, which it reads badly on purpose. Made by `backend\app\samp
 | X_PuneFasteners_scan_blurry.pdf | Pune Fasteners | PF/26-27/1187 | 1,416 | Poor scan: date missing, GSTIN and number misread, low confidence |
 | X_Apex_INV-2026-830_large.pdf | Apex Steel | INV/2026/830 for PO-1010 | 10,97,400 | Over Rs 10 lakh: Meera (finance head) approves (A7) |
 | X_ShreePackaging_quotation.pdf | Shree Packaging | Quotation Q-2026-077 | — | Not an invoice |
+| IMP_HamburgPrecision_HPT-2026-0098.pdf | Hamburg Precision Tools (import, SP-V006) | 50 end mills at USD 42 | PO-1011 | B4: USD, no GST; needs the exchange rate, then the Bill of Entry |
+| RCM_GaneshRoadlines_SGR-0311.pdf | Shree Ganesh Roadlines (transporter, SP-V007) | Road freight Rs 8,000, no GST | PO-1012 | B4: reverse charge, we pay 5% = Rs 400 |
+| HW_ShreePackaging_SPI-2305_handwritten.pdf | Shree Packaging | 500 cartons | PO-1013 | B4: handwritten bill, every value checked |
 
 Each vendor prints dates differently (12-11-2026, 12/11/2026, 12 Nov 2026, 12.11.2026,
 12-Nov-26), which tests our date reading. Any other PDF you upload comes back empty from the
@@ -148,6 +151,17 @@ paid, the exception closes.
 
 D (Bright IT) is billed to the Bengaluru GSTIN and PO-1004 is for the Bengaluru office (BLR),
 so its place of supply passes.
+
+## Vendor types (B4a): try it on the screen
+
+Run a sync first (new vendors SP-V006, SP-V007 and PO-1011..1013), then `scripts\make_samples.ps1`.
+
+| Try | How | Expect |
+|---|---|---|
+| Import | Upload IMP. Submit → "enter the exchange rate"; type 84.25 in Exchange rate; submit | Tax exception "link the Bill of Entry". As Neha: Bill of Entry box → 4471901, 2026-11-19, INNSA1, 177000, 17700, 1770, 35395 → Save → checked again, the exception closes |
+| Reverse charge | Upload RCM, submit | "Reverse charge: we pay GST of Rs 400 ourselves"; no GST exception |
+| Handwritten | Upload HW | Yellow "Handwritten bill" banner; values amber |
+| Composition / unregistered | In BC set a vendor's GST Vendor Type, sync, upload one of its invoices with GST | GST exception "can't charge GST" |
 
 ## Changing the data in tests
 

@@ -21,7 +21,7 @@ class FakeGstPortal:
     provider = "fake"
 
     def __init__(self) -> None:
-        self._known: dict[str, str] = {gstin: name for _, name, _, _, gstin, _ in VENDORS}
+        self._known: dict[str, str] = {gstin: name for _, name, _, _, gstin, _ in VENDORS if gstin}
         for gstin, _state, _desc in COMPANY_GSTINS:
             self._known[gstin] = "Smart Payables Test Co"
 
@@ -64,6 +64,8 @@ FILED = {
     "X-LOW": "202611",
     "X-RATE": "202611",
     "D": "202612",  # Bright IT reports late: missing in November, there in December
+    "RCM": "202611",  # B4 (the import IMP has no GSTR-2B entry: its credit is the Bill of Entry)
+    "HW": "202611",
 }
 # E: Apex reported a lower taxable value than its invoice (amount mismatch).
 CHANGED = {"E": (Decimal("14000.00"), Decimal("0.00"), Decimal("0.00"), Decimal("2520.00"))}

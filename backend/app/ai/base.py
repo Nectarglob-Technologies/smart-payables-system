@@ -14,7 +14,7 @@ HEADER_FIELDS = (
     "vendor_name", "vendor_gstin", "buyer_gstin", "invoice_no", "invoice_date", "due_date",
     "po_reference", "place_of_supply", "taxable_amount", "cgst_amount", "sgst_amount",
     "igst_amount", "cess_amount", "round_off", "grand_total", "bank_account_no", "bank_ifsc",
-    "irn", "vendor_pan",
+    "irn", "vendor_pan", "currency", "reverse_charge",  # B4
 )  # fmt: skip
 
 # Where a value came from (extracted_field.source, B1). None = read by the extractor.
@@ -60,6 +60,7 @@ class ExtractedInvoice:
     # can be read again later without paying for a new call. None for the fake.
     qr_token: str | None = None
     notes: tuple[str, ...] = ()
+    handwritten: bool = False  # B4: most of the text was handwritten
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
     def get(self, name: str) -> Field:

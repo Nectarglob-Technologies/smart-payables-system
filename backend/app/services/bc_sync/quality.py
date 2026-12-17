@@ -58,7 +58,18 @@ CHECKS: tuple[Check, ...] = (
         "The vendor can't be recognised on an invoice, and duplicates can't be checked.",
         """SELECT v.erp_no || ' ' || v.name FROM pay.vendor v
            WHERE v.company_id = :company_id AND NOT v.is_blocked AND v.pan IS NULL
+             AND v.gst_vendor_type <> 'import'
              AND NOT EXISTS (SELECT 1 FROM pay.vendor_gstin g WHERE g.vendor_id = v.id)
+           ORDER BY v.erp_no""",
+    ),
+    Check(
+        "vendor_gst_type",
+        "info",
+        "Vendors that aren't regular GST-registered (B4)",
+        "Import, unregistered, composition, exempted and SEZ vendors get their own GST checks; "
+        "from BC's GST Vendor Type.",
+        """SELECT v.erp_no || ' ' || v.name || ': ' || v.gst_vendor_type FROM pay.vendor v
+           WHERE v.company_id = :company_id AND v.gst_vendor_type <> 'registered'
            ORDER BY v.erp_no""",
     ),
     Check(

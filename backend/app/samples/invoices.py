@@ -32,7 +32,12 @@ DATE_STYLE = {
     "SP-V003": "%d %b %Y",  # 12 Nov 2026
     "SP-V004": "%d.%m.%Y",  # 12.11.2026
     "SP-V005": "%d-%b-%y",  # 12-Nov-26
+    "SP-V006": "%d %B %Y",  # 18 November 2026 (B4: foreign supplier)
+    "SP-V007": "%d/%m/%Y",
 }
+# B4: vendors that aren't on an Indian industrial estate
+VENDOR_ADDRESS = {"SP-V006": "Hafenstrasse 14, 20457 Hamburg, Germany"}
+FOREIGN_BANK = {"SP-V006": "IBAN DE89 3704 0044 0532 0130 00 · SWIFT COBADEFFXXX"}
 
 
 @dataclass(frozen=True)
@@ -66,10 +71,18 @@ class Sample:
     confidence: dict[str, float] = field(default_factory=dict)
     missing: frozenset[str] = frozenset()
     misread: dict[str, str] = field(default_factory=dict)
+    # B4: currency printed (foreign suppliers), "Reverse charge: Yes", handwritten bill
+    currency: str = "INR"
+    reverse_charge: bool = False
+    handwritten: bool = False
 
     @property
     def is_invoice(self) -> bool:
         return self.title != "QUOTATION"
+
+    @property
+    def is_import(self) -> bool:
+        return self.currency != "INR"
 
 
 def _l(
@@ -140,6 +153,21 @@ SAMPLES: dict[str, Sample] = {
         Sample("X-QUOTE", "X_ShreePackaging_quotation.pdf", "SP-V004", "Q-2026-077", D(2026, 11, 21), "",
                (_l(*CARTON, "5,000", "PCS", "17.50", "5"),), title="QUOTATION",
                purpose="Not an invoice"),
+        # B4: vendor types and handwritten bills
+        Sample("IMP", "IMP_HamburgPrecision_HPT-2026-0098.pdf", "SP-V006", "HPT-2026-0098", D(2026, 11, 18), "PO-1011",
+               (_l("Carbide end mill 10mm", "SP-MILL10", "820770", "50", "PCS", "42.00", "0"),), currency="USD",
+               title="COMMERCIAL INVOICE",
+               purpose="Import: foreign supplier, USD, no GST; IGST paid at customs (Bill of Entry)"),
+        Sample("RCM", "RCM_GaneshRoadlines_SGR-0311.pdf", "SP-V007", "SGR/26-27/0311", D(2026, 11, 21), "PO-1012",
+               (SampleLine("Road freight Pune - Mumbai, LR 4471", "", "996511", "1", "TRIP", "8,000.00", "0"),),
+               reverse_charge=True, note="GST on this freight is payable by the recipient under reverse charge.",
+               purpose="Transporter (GTA): no GST charged, we pay 5% under reverse charge"),
+        Sample("HW", "HW_ShreePackaging_SPI-2305_handwritten.pdf", "SP-V004", "SPI/2305", D(2026, 11, 22), "PO-1013",
+               (_l(*CARTON, "500", "PCS", "18.00", "5"),), due_days=45, handwritten=True,
+               note="Handwritten bill (sample)",
+               confidence={"invoice_no": 0.72, "invoice_date": 0.7, "grand_total": 0.74, "taxable_amount": 0.73,
+                           "igst_amount": 0.71, "line.qty": 0.7, "line.unit_price": 0.72, "line.taxable_amount": 0.7},
+               purpose="Handwritten bill: every value is checked by a person"),
     )
 }  # fmt: skip
 
@@ -184,16 +212,19 @@ def vendor_of(sample: Sample) -> tuple[str, str, str]:
     """(name, state code, GSTIN) of the sample's vendor, from the fake BC."""
     for number_, name, _state, _pan, gstin, _email in VENDORS:
         if number_ == sample.vendor_no:
-            return name, gstin[:2], gstin
+            return name, gstin[:2], gstin  # foreign suppliers: no GSTIN, no state
     raise KeyError(sample.vendor_no)
 
 
 def bank_of(sample: Sample) -> tuple[str, str]:
+    """Indian account and IFSC ("", "" for a foreign supplier: IBAN and SWIFT instead)."""
     if sample.bank_account:
         return sample.bank_account, sample.ifsc or ""
     for vendor, _name, account, ifsc in BANK_ACCOUNTS:
         if vendor == sample.vendor_no:
             return account, ifsc
+    if sample.vendor_no in FOREIGN_BANK:
+        return "", ""
     raise KeyError(sample.vendor_no)
 
 
@@ -245,13 +276,17 @@ def printed_header(sample: Sample) -> dict[str, str]:
         "invoice_date": sample.invoice_date.strftime(style),
         "due_date": (sample.invoice_date + timedelta(days=sample.due_days)).strftime(style),
         "po_reference": sample.po_reference,
+        "currency": sample.currency,
+        "reverse_charge": "Yes" if sample.reverse_charge else "No",
         "place_of_supply": f"{sample.buyer_gstin[:2]}-{STATE_NAMES[sample.buyer_gstin[:2]]}",
         "taxable_amount": money(t.taxable),
         "grand_total": money(t.grand_total),
         "bank_account_no": account,
         "bank_ifsc": ifsc,
     }
-    if state == sample.buyer_gstin[:2]:
+    if not (t.cgst or t.sgst or t.igst):
+        pass  # B4: no GST on the invoice (import, reverse charge): no tax lines printed
+    elif state == sample.buyer_gstin[:2]:
         values |= {"cgst_amount": money(t.cgst), "sgst_amount": money(t.sgst)}
     else:
         values["igst_amount"] = money(t.igst)
@@ -259,6 +294,14 @@ def printed_header(sample: Sample) -> dict[str, str]:
         values["round_off"] = money(t.round_off)
     if not sample.po_reference:
         del values["po_reference"]
+    if not gstin:  # B4: a foreign supplier: no GSTIN, no Indian place of supply
+        del values["vendor_gstin"], values["place_of_supply"]
+    if not account:
+        del values["bank_account_no"], values["bank_ifsc"]
+    if not sample.is_import:
+        del values["currency"]
+    if not sample.reverse_charge:
+        del values["reverse_charge"]
     return values
 
 
@@ -279,7 +322,7 @@ def printed_lines(sample: Sample) -> list[dict[str, str]]:
         }
         if a.igst:
             values["igst_amount"] = money(a.igst)
-        else:
+        elif a.cgst or a.sgst:
             values |= {"cgst_amount": money(a.cgst), "sgst_amount": money(a.sgst)}
         if not line.item_code:
             del values["item_code"]
@@ -308,15 +351,18 @@ def render(sample: Sample) -> Rendered:
     right = A4_WIDTH - 40
 
     boxes["vendor_name"] = page.text(40, 790, header["vendor_name"], size=16, bold=True)
-    page.text(40, 774, f"Plot 12, Industrial Area, {CITY[state]}")
-    page.text(40, 762, "GSTIN: ", bold=True)
-    boxes["vendor_gstin"] = page.text(76, 762, header["vendor_gstin"])
+    address = VENDOR_ADDRESS.get(sample.vendor_no) or f"Plot 12, Industrial Area, {CITY[state]}"
+    page.text(40, 774, address)
+    if "vendor_gstin" in header:
+        page.text(40, 762, "GSTIN: ", bold=True)
+        boxes["vendor_gstin"] = page.text(76, 762, header["vendor_gstin"])
     page.text(right, 790, sample.title, size=14, bold=True, right=True)
     page.line(40, 750, right, 750)
 
     rows = [("Invoice No:" if sample.is_invoice else "Quotation No:", "invoice_no"),
             ("Date:", "invoice_date"), ("Due Date:" if sample.is_invoice else "Valid till:", "due_date"),
-            ("PO Ref:", "po_reference"), ("Place of Supply:", "place_of_supply")]  # fmt: skip
+            ("PO Ref:", "po_reference"), ("Place of Supply:", "place_of_supply"),
+            ("Currency:", "currency"), ("Reverse Charge:", "reverse_charge")]  # fmt: skip
     y = 734.0
     for label, key in rows:
         if key in header:
@@ -367,14 +413,19 @@ def render(sample: Sample) -> Rendered:
             boxes[key] = page.text(right - 4, y, header[key], right=True)
             y -= 13
     page.line(390, y + 9, right, y + 9)
-    page.text(400, y - 4, "Grand Total (Rs)", bold=True)
+    page.text(400, y - 4, f"Grand Total ({'Rs' if sample.currency == 'INR' else sample.currency})",
+              bold=True)  # fmt: skip
     boxes["grand_total"] = page.text(right - 4, y - 4, header["grand_total"], bold=True, right=True)
     y -= 30
 
     if sample.note:
         page.text(40, y, sample.note, bold=True)
         y -= 16
-    if sample.is_invoice:
+    if sample.is_invoice and "bank_account_no" not in header:
+        page.text(40, y, "Bank details", bold=True)
+        page.text(40, y - 13, FOREIGN_BANK.get(sample.vendor_no, ""))
+        page.text(right, y - 26, f"For {name}", right=True)
+    elif sample.is_invoice:
         page.text(40, y, "Bank details", bold=True)
         page.text(40, y - 13, "A/c No:")
         boxes["bank_account_no"] = page.text(90, y - 13, header["bank_account_no"])

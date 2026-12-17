@@ -17,7 +17,27 @@ DATE_FORMATS = (
     "%B %d, %Y", "%d %b, %Y", "%Y/%m/%d",
 )  # fmt: skip
 
-CURRENCY_RE = re.compile(r"(?i)(rs\.?|inr|₹|/-)")
+CURRENCY_RE = re.compile(r"(?i)(rs\.?|inr|₹|/-|usd|eur|gbp|us\$|\$|€|£)")
+# B4: currencies printed by foreign suppliers (code or symbol -> ISO code)
+CURRENCIES = {"INR": "INR", "RS": "INR", "₹": "INR", "USD": "USD", "US$": "USD", "$": "USD",
+              "EUR": "EUR", "€": "EUR", "GBP": "GBP", "£": "GBP", "JPY": "JPY", "¥": "JPY",
+              "CNY": "CNY", "RMB": "CNY", "AED": "AED", "SGD": "SGD", "CHF": "CHF"}  # fmt: skip
+YES = {"yes", "y", "true", "1", "applicable", "reverse charge"}
+
+
+def currency(value: str | None) -> str | None:
+    """'USD', 'US$', '$', 'Rs.' -> ISO code; None if it isn't a currency we know."""
+    text = (clean(value) or "").upper().rstrip(".")
+    if not text:
+        return None
+    if text in CURRENCIES:
+        return CURRENCIES[text]
+    return text if re.fullmatch(r"[A-Z]{3}", text) else None
+
+
+def yes(value: str | None) -> bool:
+    """'Yes', 'Y', 'Applicable' -> True; 'No', empty -> False."""
+    return (clean(value) or "").lower().rstrip(".") in YES
 
 
 def clean(value: str | None) -> str | None:

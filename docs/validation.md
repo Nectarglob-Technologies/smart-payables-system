@@ -102,6 +102,36 @@ Open exceptions by age (0–2, 3–7, 8–15, 16–30, over 30 days), by team an
 first, with the hours each team held it; **Closed (last 90 days)** also by reason. **Download
 CSV** for Excel.
 
+## B4a: vendor types, reverse charge, imports, handwritten bills
+
+The GST checks follow the vendor's **GST Vendor Type** in BC (already sent by the connector;
+blank = registered if it has a GSTIN, else unregistered):
+
+| Type | Checks |
+|---|---|
+| Registered | As before, plus reverse charge |
+| Import | No GSTIN or GST expected (`gst_import`); billed in a foreign currency, the **exchange rate** is required at review; goods need the **Bill of Entry** (`bill_of_entry` → tax); imported services are reverse charge (IGST, rate table or 18%) |
+| Unregistered | No GST may be charged (`gst_vendor_type` → tax); reverse charge for the services in the table |
+| Composition, exempted | GSTIN checked; no GST may be charged |
+| SEZ | IGST only (`tax_type`) |
+
+**Reverse charge** (`reverse_charge`): the **reverse_charge_services** rule table (Rules tab)
+lists the SAC codes: goods transport by road (GTA, 5%, the transporter may charge GST
+instead), legal services, security services, sponsorship (18%). When the vendor charged no GST
+on such a line, the GST we pay ourselves is worked out and kept on the invoice
+(`reverse_charge`, `rcm_tax_amount`); when it charged GST where it mustn't, an exception for Tax.
+
+**Bill of Entry** (invoice screen, import invoices; AP and Tax): number, date, port, assessable
+value, basic customs duty, social welfare surcharge, IGST paid. Saving checks the invoice
+again. The IGST paid is the GST credit; the duty is added to the goods' cost at posting (B6).
+Imports aren't in GSTR-2B, so the ITC reconciliation leaves them out.
+
+**Handwritten bills**: Azure marks handwritten text; when 30% or more of the text is
+handwritten the invoice is flagged: a banner on the review screen, and a person checks every
+value before submitting (as for every invoice, but with the warning).
+
+**Foreign currency**: approvals use the amount in rupees (total × exchange rate).
+
 ## Fakes (until the real providers)
 
 | Setting | Fake | Answers |
@@ -117,5 +147,7 @@ CSV** for Excel.
 `duplicate.decided`, `bank.verified`, `bank.genuine` / `bank.fraud`, `exception.waived`,
 `invoice.rejected`, …).
 
+B4a adds `vendor.gst_vendor_type`, `invoice.is_handwritten`, `invoice.rcm_tax_amount`,
+`bill_of_entry`, the `reverse_charge_services` rule table and audit `invoice.bill_of_entry`.
 B3 adds `location`, `vendor.no_po_needed`, `exception_assignment` (hand-offs), the
 `resolution_reasons` rule table, and audit `exception.reassigned`, `vendor.no_po_needed`.

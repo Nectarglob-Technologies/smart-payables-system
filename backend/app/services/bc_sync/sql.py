@@ -125,11 +125,12 @@ UPSERT_VENDOR = """
 INSERT INTO pay.vendor
     (company_id, erp_id, erp_no, name, pan, email, phone_on_file, is_blocked,
      erp_modified_at, msme_category, udyam_no, msme_activity, msme_written_agreement,
-     payment_terms_days, e_invoice_applicable, synced_at)
+     payment_terms_days, e_invoice_applicable, gst_vendor_type, synced_at)
 VALUES (:company_id, :erp_id, :erp_no, :name, :pan, :email, :phone_on_file, :is_blocked,
         :erp_modified_at, :msme_category, :udyam_no, :msme_activity, :msme_written_agreement,
-        :payment_terms_days, :e_invoice_applicable, now())
+        :payment_terms_days, :e_invoice_applicable, :gst_vendor_type, now())
 ON CONFLICT (company_id, erp_id) DO UPDATE SET
+    gst_vendor_type = EXCLUDED.gst_vendor_type,
     e_invoice_applicable = EXCLUDED.e_invoice_applicable,
     msme_category   = EXCLUDED.msme_category,
     udyam_no        = EXCLUDED.udyam_no,

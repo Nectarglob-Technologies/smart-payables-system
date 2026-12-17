@@ -49,7 +49,9 @@ def start_invoice_approval(session: Session, company: CompanyContext, invoice_id
         return "skipped"
     debit_notes.create_for_invoice(session, company, invoice_id)
     msme.set_pay_by(session, company, invoice_id)  # MSME deadline (A8)
-    return start_approval(session, company, "invoice", invoice_id, Decimal(invoice.grand_total))
+    # B4: foreign-currency invoices are approved on their value in rupees
+    amount = Decimal(invoice.grand_total) * Decimal(getattr(invoice, "exchange_rate", 1) or 1)
+    return start_approval(session, company, "invoice", invoice_id, amount.quantize(Decimal("0.01")))
 
 
 def start_approval(

@@ -1,0 +1,119 @@
+{
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "table",
+      "type": "decisionTableNode",
+      "name": "Reverse charge services",
+      "position": {
+        "x": 360,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          {
+            "id": "in_sac",
+            "name": "SAC (6 digits)",
+            "field": "sac"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out_reverseCharge",
+            "name": "Reverse charge",
+            "field": "reverseCharge"
+          },
+          {
+            "id": "out_service",
+            "name": "Service",
+            "field": "service"
+          },
+          {
+            "id": "out_gstRate",
+            "name": "GST % we pay",
+            "field": "gstRate"
+          },
+          {
+            "id": "out_forwardChargeAllowed",
+            "name": "Vendor may charge GST instead",
+            "field": "forwardChargeAllowed"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "in_sac": "\"996511\",\"996791\"",
+            "out_reverseCharge": "true",
+            "out_service": "\"Goods transport by road (GTA)\"",
+            "out_gstRate": "5",
+            "out_forwardChargeAllowed": "true"
+          },
+          {
+            "_id": "r2",
+            "in_sac": "\"998211\",\"998212\",\"998213\",\"998214\",\"998215\",\"998216\"",
+            "out_reverseCharge": "true",
+            "out_service": "\"Legal services (advocate)\"",
+            "out_gstRate": "18",
+            "out_forwardChargeAllowed": "false"
+          },
+          {
+            "_id": "r3",
+            "in_sac": "\"998521\",\"998522\",\"998523\",\"998524\",\"998525\",\"998529\"",
+            "out_reverseCharge": "true",
+            "out_service": "\"Security services (not a company)\"",
+            "out_gstRate": "18",
+            "out_forwardChargeAllowed": "false"
+          },
+          {
+            "_id": "r4",
+            "in_sac": "\"998397\"",
+            "out_reverseCharge": "true",
+            "out_service": "\"Sponsorship\"",
+            "out_gstRate": "18",
+            "out_forwardChargeAllowed": "false"
+          },
+          {
+            "_id": "r5",
+            "in_sac": "",
+            "out_reverseCharge": "false",
+            "out_service": "\"\"",
+            "out_gstRate": "0",
+            "out_forwardChargeAllowed": "false"
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 760,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "table",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "table",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}
