@@ -165,13 +165,17 @@ Run a sync first (new vendors SP-V006, SP-V007 and PO-1011..1013), then `scripts
 
 ## Division / Location and learning (B4b): try it on the screen
 
+Samples already uploaded can't be uploaded again (same file). For new tests make fresh copies
+with new invoice numbers: `scripts\make_samples.ps1 -Copy BC,F,G,X-RATE` (in
+`samples\invoices\copies`).
+
 | Try | How | Expect |
 |---|---|---|
-| Location per line | Open any matched invoice (e.g. A after submit) | Lines column "Location · Division": PUNE · AUTO |
-| Change it | Workbench → line 2 → Location / Division… → BLR, PROJ → Set | "(set)"; stays after matching again; "Back to automatic" returns PUNE |
-| Vendor default | Vendors → click SP-V004 → Default location PUNE, Division AUTO → Save | Lines without a PO for this vendor get them |
-| Learning | On three Pune Fasteners invoices (BC, F, G) change line 1's UOM from PCS to NOS | Vendors → SP-V002: lesson "Unit: PCS → NOS, 3×, applied by itself" |
-| Learned value | Upload X-RATE (Pune Fasteners) | UOM shows NOS, amber, hint "learned …", ↶ undo button; undo → the lesson is "off" |
+| Location per line | An invoice waiting for approval (or in exception with a match) → Resolve the differences → line → Location / Division… → Back to automatic | "Location · Division: PUNE · AUTO … (from the receipt)" |
+| Change it | Same line → BLR, PROJ → Set for the whole line | "(set by a person)"; Back to automatic → PUNE again |
+| Vendor default | Vendors → SP-V002 → Default PUNE / AUTO → Save; then a Pune Fasteners invoice whose line isn't matched → Back to automatic | "PUNE · AUTO (vendor default)" |
+| Learning | Upload the copies of BC, F, G; on each change line 1's UOM from PCS to NOS | Vendors → SP-V002: "Unit (lines) PCS → NOS, 3×, applied by itself" |
+| Learned value | Upload the copy of X-RATE | UOM NOS, amber, ↶ button; ↶ → PCS, the lesson is "off" |
 
 ## Changing the data in tests
 

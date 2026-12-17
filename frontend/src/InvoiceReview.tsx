@@ -469,10 +469,10 @@ const BANK: [string, string][] = [
 ];
 const LINE_COLS: [string, string, number][] = [
   ["description", "Description", 220],
-  ["item_code", "Item code", 90],
-  ["hsn_sac_code", "HSN/SAC", 80],
+  ["item_code", "Item code", 105],
+  ["hsn_sac_code", "HSN/SAC", 95],
   ["qty", "Qty", 70],
-  ["uom", "UOM", 60],
+  ["uom", "UOM", 80],
   ["unit_price", "Rate", 80],
   ["taxable_amount", "Taxable", 95],
   ["gst_rate", "GST %", 60],
@@ -482,6 +482,8 @@ const LINE_COLS: [string, string, number][] = [
 ];
 
 // A text box that saves when you leave it (only if the value changed).
+// B4b: a value learned from earlier corrections shows a ↶ inside the box: one click puts back
+// what was printed (and switches that lesson off).
 function EditBox(props: {
   value: string | null;
   info: FieldInfo | null | undefined;
@@ -491,15 +493,31 @@ function EditBox(props: {
 }) {
   const [text, setText] = useState(props.value ?? "");
   useEffect(() => setText(props.value ?? ""), [props.value]);
-  // B4b: a learned value can be undone in one click (back to what was printed)
   const learned = props.info?.source === "learned" && !props.info.corrected && !props.disabled;
-  const input = (
+  return (
     <Input
       size="small"
       value={text}
       disabled={props.disabled}
       title={hint(props.info)}
-      style={{ width: props.width ?? "100%", borderLeft: `4px solid ${colorOf(props.info, props.value)}` }}
+      style={{
+        width: props.width ?? "100%",
+        minWidth: 0,
+        borderLeft: `4px solid ${colorOf(props.info, props.value)}`,
+      }}
+      contentAfter={
+        learned ? (
+          <Button
+            size="small"
+            appearance="transparent"
+            title={`Learned value: undo (back to "${props.info?.raw ?? ""}" as printed)`}
+            style={{ minWidth: 0, padding: "0 2px", color: "#8764b8", fontWeight: 600 }}
+            onClick={() => props.onSave(props.info?.raw ?? "")}
+          >
+            ↶
+          </Button>
+        ) : undefined
+      }
       onChange={(_, d) => setText(d.value)}
       onBlur={() => {
         if (text !== (props.value ?? "")) props.onSave(text);
@@ -508,15 +526,6 @@ function EditBox(props: {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
       }}
     />
-  );
-  if (!learned) return input;
-  return (
-    <span style={{ display: "flex", alignItems: "center", gap: 2 }}>
-      {input}
-      <Button size="small" appearance="subtle" title={`Learned value: undo (back to "${props.info?.raw ?? ""}")`} onClick={() => props.onSave(props.info?.raw ?? "")}>
-        ↶
-      </Button>
-    </span>
   );
 }
 
@@ -810,7 +819,7 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
         </Table>
       </div>
       <Caption1>
-        Colours: green = read with confidence · orange = please check · red = missing or doubtful · blue = checked by a person. Hover a box to
+        Colours: green = read with confidence · orange = please check (also values learned from earlier corrections, with ↶ to undo) · red = missing or doubtful · blue = checked by a person. Hover a box to
         see what the AI read. Changes save when you leave a box.
       </Caption1>
     </div>

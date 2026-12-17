@@ -89,3 +89,14 @@ def test_a_missing_field_can_be_learned() -> None:
     result, printed = learning.apply(session, uuid.uuid4(), reading(None))  # type: ignore[arg-type]
     assert result.get("place_of_supply").value == "27"
     assert printed == {("header", "place_of_supply"): None}
+
+
+def test_fresh_copy_of_a_sample_is_a_new_invoice() -> None:
+    from app.samples.invoices import SAMPLES, fresh_copy, render, sample_in
+
+    copy = fresh_copy(SAMPLES["F"], "1530121")
+    pdf = render(copy).pdf
+    assert pdf != render(SAMPLES["F"]).pdf  # a new file: not rejected as already uploaded
+    found = sample_in(pdf)
+    assert found is not None and found.invoice_no == "PF/26-27/1163-1530121"
+    assert found.lines == SAMPLES["F"].lines

@@ -323,11 +323,28 @@ def bc_webhooks(action: str) -> int:
     return 0
 
 
-def make_samples(out: Path) -> int:
-    """Writes one PDF per sample invoice (docs\\test_scenarios.md). Same files every time."""
-    from app.samples.invoices import SAMPLES, render
+def make_samples(out: Path, copies: list[str] | None = None) -> int:
+    """Writes one PDF per sample invoice (docs\\test_scenarios.md). Same files every time.
+    B4b: --copy F BC G writes fresh copies with new invoice numbers (to test again)."""
+    from datetime import datetime
+
+    from app.samples.invoices import SAMPLES, fresh_copy, render
 
     out.mkdir(parents=True, exist_ok=True)
+    if copies:
+        unknown = [c for c in copies if c.upper() not in SAMPLES]
+        if unknown:
+            print(f"Unknown sample(s): {', '.join(unknown)}. Known: {', '.join(SAMPLES)}")
+            return 1
+        folder = out / "copies"
+        folder.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime("%H%M%S")
+        for index, code in enumerate(copies, start=1):
+            sample = fresh_copy(SAMPLES[code.upper()], f"{stamp}{index}")
+            (folder / sample.filename).write_bytes(render(sample).pdf)
+            print(f"  {sample.filename:<56} invoice {sample.invoice_no}")
+        print(f"{len(copies)} fresh copies in {folder}")
+        return 0
     for sample in SAMPLES.values():
         (out / sample.filename).write_bytes(render(sample).pdf)
         print(f"  {sample.filename:<40} {sample.purpose}")
@@ -467,6 +484,10 @@ def main(argv: list[str] | None = None) -> int:
     samples_cmd.add_argument(
         "--out", type=Path, default=BACKEND_DIR.parent / "samples" / "invoices", help="folder"
     )
+    samples_cmd.add_argument(
+        "--copy", nargs="+", metavar="CODE",
+        help="fresh copies with new invoice numbers, e.g. --copy BC F G X-RATE (B4b testing)",
+    )  # fmt: skip
     fake_cmd = commands.add_parser("fake-bc", help="change the fake BC data (BC_MODE=fake)")
     fake_actions = fake_cmd.add_subparsers(dest="action", required=True)
     receive_cmd = fake_actions.add_parser("receive", help="post a goods receipt for a PO line")
@@ -512,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fake-bc":
         return fake_bc_receive(args.order, args.qty, args.line)
     if args.command == "make-samples":
-        return make_samples(args.out)
+        return make_samples(args.out, args.copy)
     return sync(full=args.full)
 
 

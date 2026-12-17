@@ -425,3 +425,26 @@ def test_corrections_are_learned_per_vendor(
     review.correct_field(session, priya, fourth, "uom", "PCS", line_no=1, bank_key=KEY)
     lesson = learning.for_vendor(session, vendor_id)["lessons"][0]
     assert lesson["status"] == "off" and lesson["times_applied"] == 1
+
+
+def test_unmatched_lines_take_the_vendor_default(
+    session: Session, storage: LocalFolderStorage, setup: Setup
+) -> None:
+    from app.services.matching import dimensions
+
+    invoice_id = _ready(session, storage, setup, "G")  # nuts already invoiced in BC: unmatched
+    assert dimensions.warnings(session, invoice_id) == [
+        "Line 1: no location or Division (set it, or a vendor default)"
+    ]
+    session.execute(
+        text(
+            "UPDATE pay.vendor SET default_location_code = 'PUNE', default_dimension_1_code = 'AUTO' "
+            "WHERE company_id = :c AND erp_no = 'SP-V002'"
+        ),
+        {"c": setup.company.company_id},
+    )
+    matching.match_invoice(session, setup.company, invoice_id)
+    rows = dimensions.for_invoice(session, invoice_id)
+    assert [(r["location_code"], r["dimension_1_code"], r["source"]) for r in rows] == [
+        ("PUNE", "AUTO", "vendor")
+    ]

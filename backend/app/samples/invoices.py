@@ -9,14 +9,14 @@ so uploads match the synced data. Everything is fictional.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.integrations.bc.fake import BANK_ACCOUNTS, VENDORS
 from app.samples.pdf import A4_WIDTH, Page, build_pdf
 
-MARKER_RE = re.compile(rb"SP-SAMPLE:([A-Z0-9-]+)")
+MARKER_RE = re.compile(rb"SP-SAMPLE:([A-Z0-9-]+)(?:~([0-9]+))?")
 CENT = Decimal("0.01")
 
 STATE_NAMES = {"24": "Gujarat", "27": "Maharashtra", "29": "Karnataka"}
@@ -445,4 +445,21 @@ def render(sample: Sample) -> Rendered:
 def sample_in(content: bytes) -> Sample | None:
     """Which sample a file is, from its footer marker (None for any other file)."""
     match = MARKER_RE.search(content)
-    return SAMPLES.get(match.group(1).decode()) if match else None
+    if not match:
+        return None
+    sample = SAMPLES.get(match.group(1).decode())
+    if sample is not None and match.group(2):
+        return fresh_copy(sample, match.group(2).decode())
+    return sample
+
+
+def fresh_copy(sample: Sample, suffix: str) -> Sample:
+    """B4b: the same invoice with a new number (e.g. PF/26-27/1163-0415), so it can be
+    uploaded again for testing after the original was used: a new file, not a duplicate."""
+    stem, dot, ext = sample.filename.rpartition(".")
+    return replace(
+        sample,
+        code=f"{sample.code}~{suffix}",
+        invoice_no=f"{sample.invoice_no}-{suffix}",
+        filename=f"{stem}_copy-{suffix}{dot}{ext}",
+    )
