@@ -53,6 +53,8 @@ class Worker:
         with self.session_factory() as session:
             seed_default_rules(session)
             for name, job_type, payload, seconds in ALWAYS_SCHEDULES:
+                if job_type == "email.poll" and self.settings.mail_provider == "none":
+                    continue  # email intake off: no empty job every 5 minutes
                 session.execute(
                     text(INSERT_SCHEDULE_IF_MISSING),
                     {

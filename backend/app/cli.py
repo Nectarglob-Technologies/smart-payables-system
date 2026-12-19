@@ -11,6 +11,8 @@ uv run python -m app.cli bc-posting-check   is BC ready for creating purchase in
 uv run python -m app.cli bc-webhooks [status|ensure|remove]   BC change notifications (B0)
 uv run python -m app.cli ai-pilot D:\\pilot [--template] [--fresh]   reading accuracy (B1)
 uv run python -m app.cli ai-replay [--limit 20]   read saved Azure answers again, free (B1)
+uv run python -m app.cli fake-mail BC A [--from x@y] [--file F] [--logo] [--bad x.exe]
+                                          test emails into the fake invoice mailbox
 """
 
 import argparse
@@ -374,6 +376,85 @@ def make_samples(out: Path, copies: list[str] | None = None) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ invoices by email
+
+
+def fake_mail(
+    codes: list[str],
+    files: list[Path],
+    sender: str | None,
+    subject: str | None,
+    logo: bool,
+    extra: list[str],
+    original: bool,
+) -> int:
+    """Writes ONE test email into the fake mailbox's inbox (MAIL_PROVIDER=fake), with sample
+    invoices (fresh copies, new numbers) and/or your own files attached."""
+    from datetime import datetime
+    from email.message import EmailMessage
+    from email.utils import format_datetime, make_msgid
+
+    from app.integrations.bc.fake import VENDORS
+    from app.samples.invoices import SAMPLES, fresh_copy, render
+
+    settings = get_settings()
+    inbox = settings.mail_fake_root / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    unknown = [c for c in codes if c.upper() not in SAMPLES]
+    if unknown:
+        print(f"Unknown sample(s): {', '.join(unknown)}. Known: {', '.join(SAMPLES)}")
+        return 1
+    emails = {number: email for number, _, _, _, _, email in VENDORS}
+    message = EmailMessage()
+    message.set_content("Dear team,\n\nPlease find our invoice attached.\n\nRegards")
+    stamp = datetime.now().strftime("%H%M%S")
+    attached: list[str] = []
+    first_vendor = None
+    for index, code in enumerate(codes, start=1):
+        sample = SAMPLES[code.upper()]
+        if not original:
+            sample = fresh_copy(sample, f"{stamp}{index}")
+        first_vendor = first_vendor or sample.vendor_no
+        message.add_attachment(
+            render(sample).pdf, maintype="application", subtype="pdf", filename=sample.filename
+        )
+        attached.append(f"{sample.filename} (invoice {sample.invoice_no})")
+    for path in files:
+        content = path.read_bytes()
+        message.add_attachment(
+            content, maintype="application", subtype="octet-stream", filename=path.name
+        )
+        attached.append(path.name)
+    for name in extra:  # files that must be refused: wrong type, renamed
+        message.add_attachment(
+            b"MZ\x90\x00 not an invoice" if name.lower().endswith((".exe", ".pdf")) else
+            b"PK\x03\x04 zip", maintype="application", subtype="octet-stream", filename=name,
+        )  # fmt: skip
+        attached.append(f"{name} (not a real invoice file)")
+    address = sender or emails.get(first_vendor or "", "") or "someone@unknown.example"
+    message["From"] = address
+    message["To"] = settings.mail_mailbox or "ap-invoices@example.com"
+    message["Subject"] = subject or f"Invoice {', '.join(codes) or 'attached'}"
+    message["Date"] = format_datetime(datetime.now().astimezone())
+    message["Message-ID"] = make_msgid(domain="fake-mailbox.local")
+    if logo:  # an inline logo in the signature: must be ignored
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8"
+            b"\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        message.add_attachment(png, maintype="image", subtype="png", filename="logo.png",
+                               disposition="inline", cid="<logo@fake>")  # fmt: skip
+        attached.append("logo.png (inline logo)")
+    path = inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{stamp}.eml"
+    path.write_bytes(bytes(message))
+    print(f"Email from {address} in {inbox}:")
+    for line in attached or ["(no attachment)"]:
+        print(f"  {line}")
+    print("The worker reads it within 5 minutes, or: Email intake tab -> Check mailbox now")
+    return 0
+
+
 # ------------------------------------------------------------------ B1: reading invoices
 
 
@@ -529,6 +610,19 @@ def main(argv: list[str] | None = None) -> int:
     pilot_cmd.add_argument(
         "--models", default="prebuilt-layout,prebuilt-invoice", help="comma-separated"
     )
+    mail_cmd = commands.add_parser("fake-mail", help="a test email into the fake mailbox")
+    mail_cmd.add_argument("samples", nargs="*", help="sample codes to attach, e.g. BC A")
+    mail_cmd.add_argument("--file", type=Path, action="append", default=[], help="attach a file")
+    mail_cmd.add_argument("--from", dest="sender", help="sender (default: the vendor's email)")
+    mail_cmd.add_argument("--subject")
+    mail_cmd.add_argument("--logo", action="store_true", help="add an inline logo (ignored)")
+    mail_cmd.add_argument(
+        "--bad", action="append", default=[], metavar="NAME",
+        help="attach a fake file that must be refused, e.g. --bad invoice.pdf.exe",
+    )  # fmt: skip
+    mail_cmd.add_argument(
+        "--original", action="store_true", help="the original samples, not fresh copies"
+    )
     replay_cmd = commands.add_parser("ai-replay", help="read saved Azure answers again (free)")
     replay_cmd.add_argument("--limit", type=int, default=20)
     args = parser.parse_args(argv)
@@ -557,6 +651,10 @@ def main(argv: list[str] | None = None) -> int:
         return fake_bc_fail_next(args.count)
     if args.command == "fake-bc":
         return fake_bc_receive(args.order, args.qty, args.line)
+    if args.command == "fake-mail":
+        return fake_mail(
+            args.samples, args.file, args.sender, args.subject, args.logo, args.bad, args.original
+        )
     if args.command == "make-samples":
         return make_samples(args.out, args.copy)
     return sync(full=args.full)

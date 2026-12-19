@@ -207,6 +207,18 @@ With your BC sandbox (after the setup in `docs\bc_posting.md` 8–11), repeat D,
 is applied to the posted invoice; the USD invoice uses BC's rate (more than 2% off → an
 exchange-rate exception for the AP manager); the customs vendor gets an invoice for the duty.
 
+## Invoices by email: try it with the fake mailbox
+
+Set `MAIL_PROVIDER=fake` in `backend\.env` (fake environment), restart the worker and the API.
+
+| Try | How | Expect |
+|---|---|---|
+| An invoice by email | `scripts\fake_mail.ps1 BC` → Email intake → **Check mailbox now** | Email *processed*, file *accepted* → invoice; on the Invoices tab a new invoice whose screen says "Received by email from billing@punefasteners.example" |
+| Logo and a wrong file | `scripts\fake_mail.ps1 F -Logo -Bad invoice.pdf.exe` | F accepted; logo.png *ignored*; invoice.pdf.exe *refused* (not a real PDF) |
+| Nothing to read | `scripts\fake_mail.ps1 -Bad statement.xlsx` | Email *rejected*, moved to Rejected |
+| Unknown sender | `scripts\fake_mail.ps1 D -From someone@gmail.com` | "unknown sender"; on the invoice a warning banner and the check *email_sender* = warn |
+| Same file twice | `scripts\fake_mail.ps1 E -Original`, twice | Second email: the file is *duplicate*, nothing read again |
+
 ## Changing the data in tests
 
 ```python

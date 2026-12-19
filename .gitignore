@@ -32,3 +32,5 @@ bc-*/.alpackages/
 bc-*/.snapshots/
 bc-*/*.app
 bc-*/.vscode/rad.json
+
+samples/invoices/copies/

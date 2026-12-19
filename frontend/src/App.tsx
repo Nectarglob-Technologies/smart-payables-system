@@ -9,6 +9,7 @@ import DebitNotesPanel from "./DebitNotesPanel";
 import BcSyncPanel from "./BcSyncPanel";
 import VendorsPanel from "./VendorsPanel";
 import OrdersPanel from "./OrdersPanel";
+import EmailPanel from "./EmailPanel";
 import JobsPanel from "./JobsPanel";
 import ActivityPanel from "./ActivityPanel";
 import RulesPanel from "./RulesPanel";
@@ -17,7 +18,7 @@ import MsmePanel from "./MsmePanel";
 import AttentionBadge from "./AttentionBadge";
 import UserSwitcher from "./UserSwitcher";
 
-type TabId = "invoices" | "exceptions" | "approvals" | "debitnotes" | "itc" | "msme" | "health" | "sync" | "vendors" | "orders" | "jobs" | "activity" | "rules";
+type TabId = "invoices" | "email" | "exceptions" | "approvals" | "debitnotes" | "itc" | "msme" | "health" | "sync" | "vendors" | "orders" | "jobs" | "activity" | "rules";
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("invoices");
@@ -53,6 +54,7 @@ export default function App() {
       {meError && <Caption1>Sign-in: {meError}</Caption1>}
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(data.value as TabId)}>
         <Tab value="invoices">Invoices</Tab>
+        <Tab value="email">Email intake</Tab>
         <Tab value="exceptions">Exceptions</Tab>
         <Tab value="approvals">Approvals</Tab>
         <Tab value="debitnotes">Debit notes</Tab>
@@ -68,6 +70,7 @@ export default function App() {
       </TabList>
       <div key={version}>
         {tab === "invoices" && <InvoicesPanel me={me} />}
+        {tab === "email" && <EmailPanel me={me} />}
         {tab === "exceptions" && <ExceptionsPanel me={me} />}
         {tab === "approvals" && <ApprovalsPanel me={me} />}
         {tab === "debitnotes" && <DebitNotesPanel me={me} />}

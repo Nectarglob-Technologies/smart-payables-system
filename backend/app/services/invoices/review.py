@@ -394,6 +394,7 @@ def detail(session: Session, company: CompanyContext, invoice_id: uuid.UUID) -> 
         if inv.extraction_confidence is not None
         else None,
         "duplicate_of": duplicate_of,
+        "email": _email(session, invoice_id),  # came by email: from whom
         "vendor_match": getattr(inv, "vendor_match", None),
         "irn_status": getattr(inv, "irn_status", None),
         "reading": {
@@ -753,6 +754,12 @@ def _refresh_derived(
             "invoice_id": invoice_id,
         },
     )
+
+
+def _email(session: Session, invoice_id: uuid.UUID) -> dict[str, Any] | None:
+    from app.services import email_intake  # (it imports this package)
+
+    return email_intake.for_invoice(session, invoice_id)
 
 
 def _check_not_duplicate(

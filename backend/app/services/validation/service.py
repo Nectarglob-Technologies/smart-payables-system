@@ -23,7 +23,7 @@ from app.core.users import CompanyContext
 from app.integrations.gsp.base import GstinInfo, GstPortal
 from app.rules.engine import RuleError
 from app.rules.service import decide
-from app.services import audit, tds
+from app.services import audit, email_intake, tds
 from app.services.bc_sync.mapping import gstin_problem
 from app.services.exceptions import service as exceptions
 from app.services.exceptions import sql as eq
@@ -89,6 +89,9 @@ def validate_invoice(
          "invoice_id": invoice_id},
     )  # fmt: skip
     tds.suggest(session, company, invoice_id)  # B6b: the TDS section of each line
+    sender = email_intake.sender_check(session, invoice_id)  # invoices that came by email
+    if sender is not None:
+        results.append(sender)
     results += checks.order_checks(_order_facts(session, company, invoice, vendor))
     results += _duplicate_check(session, company, invoice)
     results += _bank_check(session, company, invoice, vendor)

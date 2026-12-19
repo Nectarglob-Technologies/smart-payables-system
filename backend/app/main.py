@@ -9,6 +9,7 @@ from app.api import (
     approvals,
     bc,
     compliance,
+    email,
     exceptions,
     health,
     invoices,
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(approvals.router)
     app.include_router(compliance.router)
     app.include_router(workbench.router)
+    app.include_router(email.router)
     return app
 
 

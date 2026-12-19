@@ -4,10 +4,10 @@
 
 INSERT_DOCUMENT = """
 INSERT INTO pay.document
-    (tenant_id, company_id, source_channel, sender_email, original_filename, content_type,
-     blob_path, sha256, size_bytes)
-VALUES (:tenant_id, :company_id, 'upload', :sender_email, :original_filename, :content_type,
-        :blob_path, :sha256, :size_bytes)
+    (tenant_id, company_id, source_channel, source_ref, email_message_id, sender_email,
+     original_filename, content_type, blob_path, sha256, size_bytes)
+VALUES (:tenant_id, :company_id, :source_channel, :source_ref, CAST(:email_message_id AS uuid),
+        :sender_email, :original_filename, :content_type, :blob_path, :sha256, :size_bytes)
 ON CONFLICT (tenant_id, sha256) DO NOTHING
 RETURNING id
 """

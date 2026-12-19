@@ -58,6 +58,7 @@ ALWAYS_SCHEDULES: tuple[tuple[str, str, dict[str, Any], int], ...] = (
     ("gstr2b-auto", "gstr2b.auto", {}, 86400),
     ("bc-webhooks", "bc.webhooks", {}, 6 * 3600),
     ("bc-sync-full", "bc.sync", {"mode": "full"}, 86400),
+    ("email-poll", "email.poll", {}, 300),  # invoices by email (MAIL_PROVIDER); off = no-op
 )
 
 
@@ -108,6 +109,25 @@ def bc_sync(ctx: JobContext) -> dict[str, Any]:
         failed = next(s for s in summary.steps if s.status == "failed")
         raise RuntimeError(f"BC sync failed at {failed.step}: {failed.error}")
     return result
+
+
+@handler("email.poll")
+def email_poll(ctx: JobContext) -> dict[str, Any]:
+    """Reads the invoice mailbox (MAIL_PROVIDER): allowed attachments become documents."""
+    from app.integrations.mail.factory import get_mailbox
+    from app.services import email_intake
+
+    mailbox = get_mailbox(ctx.settings)
+    if mailbox is None:
+        return {"skipped": "MAIL_PROVIDER=none"}
+    return email_intake.poll(
+        ctx.session,
+        ctx.company,
+        mailbox,
+        get_storage(ctx.settings),
+        email_intake.Rules.from_settings(ctx.settings),
+        ctx.settings.mail_batch_size,
+    )
 
 
 @handler("invoice.extract")

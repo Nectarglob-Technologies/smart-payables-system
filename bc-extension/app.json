@@ -2,7 +2,7 @@
   "id": "626e57b0-f68f-4619-ac9f-d0d7fcf03148",
   "name": "Smart Payables Connector",
   "publisher": "Smart Payables",
-  "version": "1.5.0.0",
+  "version": "1.5.1.0",
   "brief": "APIs that let Smart Payables read vendors, items, purchase orders, receipts and payments, and create purchase invoices and credit memos.",
   "description": "Publishes API pages for the Smart Payables backend and adds MSME and e-invoicing fields to the vendor card. From 1.4 it creates (and optionally posts) purchase invoices from approved invoices and sets payment holds; from 1.5 also credit memos from debit notes, with TDS sections, foreign currency and Bill of Entry; reading stays separate (permission set SP CONNECTOR READ), writing needs SP CONNECTOR POST.",
   "privacyStatement": "",

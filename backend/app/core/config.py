@@ -84,6 +84,20 @@ class Settings(BaseSettings):
     bc_webhook_url: str = ""
     bc_webhook_secret: SecretStr = SecretStr("")  # sent back by BC with every notification
 
+    # Invoices by email (mailbox intake): "none" = off, "fake" = a folder of .eml files
+    # (MAIL_FAKE_FOLDER, for tests and demos), "graph" = a Microsoft 365 mailbox via Microsoft
+    # Graph, signed in as an app registration with Mail.ReadWrite (docs\email_intake.md)
+    mail_provider: Literal["none", "fake", "graph"] = "none"
+    mail_mailbox: str = ""  # e.g. ap-invoices@yourdomain.com
+    mail_tenant_id: str = ""
+    mail_client_id: str = ""
+    mail_client_secret: SecretStr = SecretStr("")
+    mail_fake_folder: Path = Path("mailbox")  # relative = inside backend/
+    mail_allowed_types: str = "pdf,jpg,png,tiff"  # checked by the file's content, not its name
+    mail_max_file_mb: int = 20
+    mail_min_image_kb: int = 10  # smaller images (logos, signatures) are ignored
+    mail_batch_size: int = 25  # emails handled per run (every 5 minutes)
+
     # Background worker (scripts\run_worker.ps1)
     worker_poll_seconds: float = 2.0
     bc_sync_interval_minutes: int = 15  # how often the worker runs a delta BC sync; 0 = never
@@ -109,6 +123,22 @@ class Settings(BaseSettings):
         """Storage folder; a relative path is taken as inside backend/."""
         root = self.storage_local_root
         return root if root.is_absolute() else BACKEND_DIR / root
+
+    @property
+    def mail_fake_root(self) -> Path:
+        """The fake mailbox folder; a relative path is taken as inside backend/."""
+        root = self.mail_fake_folder
+        return root if root.is_absolute() else BACKEND_DIR / root
+
+    @property
+    def mail_allowed(self) -> set[str]:
+        """Allowed attachment types: pdf, jpg, png, tiff."""
+        aliases = {"jpeg": "jpg", "tif": "tiff"}
+        return {
+            aliases.get(t.strip().lower().lstrip("."), t.strip().lower().lstrip("."))
+            for t in self.mail_allowed_types.split(",")
+            if t.strip()
+        }
 
     def database_url(self, *, owner: bool = False) -> URL:
         """Connection URL: pay_app for the app, pay_owner for migrations.

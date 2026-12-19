@@ -8,7 +8,7 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.users import CurrentUser
+from app.core.users import CompanyContext, CurrentUser
 from app.integrations.storage.base import DocumentStorage
 from app.jobs import queue
 from app.services import audit
@@ -49,19 +49,43 @@ def upload(
     content: bytes,
 ) -> UploadResult:
     """One file. The caller commits (one transaction per file)."""
+    return store(
+        session, storage, user.company, filename, content,
+        actor=audit.actor_for(user), sender_email=user.email, created_by=user.id,
+    )  # fmt: skip
+
+
+def store(
+    session: Session,
+    storage: DocumentStorage,
+    company: CompanyContext,
+    filename: str,
+    content: bytes,
+    *,
+    actor: audit.Actor,
+    sender_email: str | None,
+    created_by: uuid.UUID | None = None,
+    source_channel: Literal["upload", "email"] = "upload",
+    email_message_id: uuid.UUID | None = None,
+    source_ref: str | None = None,
+) -> UploadResult:
+    """Stores a file as a document and queues its reading: an upload on the Invoices tab, or
+    an attachment from the invoice mailbox (email intake)."""
     name = PurePosixPath(filename.replace("\\", "/")).name or "upload"
     problem = _problem(name, content)
     if problem:
         return UploadResult(name, "rejected", problem)
 
     stored = storage.save(content, filename=name)
-    company = user.company
     row = session.execute(
         text(q.INSERT_DOCUMENT),
         {
             "tenant_id": company.tenant_id,
             "company_id": company.company_id,
-            "sender_email": user.email,
+            "source_channel": source_channel,
+            "source_ref": source_ref,
+            "email_message_id": email_message_id,
+            "sender_email": sender_email,
             "original_filename": name,
             "content_type": CONTENT_TYPES[PurePosixPath(name).suffix.lower()],
             "blob_path": stored.path,
@@ -88,17 +112,18 @@ def upload(
         "invoice.extract",
         {"document_id": str(document_id)},
         company_id=company.company_id,
-        created_by=user.id,
+        created_by=created_by,
         dedupe_key=f"invoice.extract:{document_id}",
     )
     audit.record(
         session,
-        audit.actor_for(user),
-        "document.uploaded",
+        actor,
+        "document.uploaded" if source_channel == "upload" else "document.received_by_email",
         "document",
         document_id,
-        after={"filename": name, "size_bytes": stored.size_bytes, "sha256": stored.sha256},
-    )
+        after={"filename": name, "size_bytes": stored.size_bytes, "sha256": stored.sha256,
+               "source": source_channel, "sender": sender_email},
+    )  # fmt: skip
     return UploadResult(name, "uploaded", "Uploaded: reading it now", document_id)
 
 

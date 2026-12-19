@@ -52,6 +52,7 @@ const NONE = "__none__";
 export default function TdsPanel({ invoiceId, status, me }: { invoiceId: string; status: string; me: Me | null }) {
   const [tds, setTds] = useState<Tds | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showLines, setShowLines] = useState(false);
   const canEdit =
     hasRole(me, "tax", "ap_manager") && ["needs_review", "validating", "exception", "pending_approval"].includes(status);
 
@@ -88,19 +89,25 @@ export default function TdsPanel({ invoiceId, status, me }: { invoiceId: string;
         </MessageBar>
       ))}
       <Caption1>
+        {!any && !showLines && (
+          <Button size="small" appearance="transparent" onClick={() => setShowLines(true)} style={{ float: "right" }}>
+            {canEdit ? "Set a section…" : "Show lines"}
+          </Button>
+        )}
         {any
           ? `Expected TDS ₹${formatMoney(tds.expected)}; BC works out the final amount when posting (thresholds, the vendor's yearly total).`
           : "No TDS on this invoice."}
         {tds.in_bc !== null && ` BC deducted ₹${formatMoney(tds.in_bc)}.`}
       </Caption1>
-      <Table size="extra-small" aria-label="TDS per line">
+      {(any || showLines) && (
+      <Table size="extra-small" aria-label="TDS per line" style={{ tableLayout: "auto" }}>
         <TableHeader>
           <TableRow>
-            <TableHeaderCell style={{ width: 40 }}>Line</TableHeaderCell>
-            <TableHeaderCell>Description</TableHeaderCell>
-            <TableHeaderCell style={{ width: 80 }}>SAC/HSN</TableHeaderCell>
-            <TableHeaderCell style={{ width: 100 }}>Taxable (₹)</TableHeaderCell>
-            <TableHeaderCell style={{ width: 340 }}>TDS section</TableHeaderCell>
+            <TableHeaderCell style={{ width: 48 }}>Line</TableHeaderCell>
+            <TableHeaderCell style={{ minWidth: 220 }}>Description</TableHeaderCell>
+            <TableHeaderCell style={{ width: 90 }}>SAC/HSN</TableHeaderCell>
+            <TableHeaderCell style={{ width: 110, textAlign: "right" }}>Taxable (₹)</TableHeaderCell>
+            <TableHeaderCell style={{ width: 330 }}>TDS section</TableHeaderCell>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -151,6 +158,7 @@ export default function TdsPanel({ invoiceId, status, me }: { invoiceId: string;
           })}
         </TableBody>
       </Table>
+      )}
     </div>
   );
 }

@@ -83,6 +83,14 @@ interface Detail {
   supply_type: string | null;
   extraction_confidence: number | null;
   duplicate_of: { invoice_id: string; invoice_no: string } | null;
+  email?: {
+    sender_email: string | null;
+    sender_name: string | null;
+    subject: string | null;
+    received_at: string | null;
+    sender_known: boolean;
+    sender_matches_vendor: boolean;
+  } | null;
   vendor_match?: "gstin" | "pan" | "name" | "manual" | null;
   gst_vendor_type?: string | null; // B4
   is_handwritten?: boolean;
@@ -661,6 +669,16 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           <MessageBarBody>{detail.reading.notes.join(" · ")}</MessageBarBody>
         </MessageBar>
       )}
+      {detail.email && (
+        <MessageBar intent={detail.email.sender_matches_vendor ? "info" : "warning"}>
+          <MessageBarBody>
+            Received by email from {detail.email.sender_email}
+            {detail.email.subject ? ` ("${detail.email.subject}")` : ""} on {formatDateTime(detail.email.received_at)}.
+            {!detail.email.sender_matches_vendor &&
+              " Unknown sender: this address is not the vendor's email in BC. Check the invoice is genuine before approving."}
+          </MessageBarBody>
+        </MessageBar>
+      )}
       {detail.duplicate_of && (
         <MessageBar intent="error">
           <MessageBarBody>
@@ -711,7 +729,6 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
           {(detail.gst_vendor_type === "import" || (detail.header.currency ?? "INR") !== "INR") && (
             <BillOfEntry invoiceId={invoiceId} me={me} />
           )}
-          {detail.vendor && <TdsPanel invoiceId={invoiceId} status={detail.status} me={me} />}
           {(detail.dimensions?.warnings ?? []).map((w, i) => (
             <MessageBar key={`dim${i}`} intent="warning">
               <MessageBarBody>{w}</MessageBarBody>
@@ -822,6 +839,8 @@ export default function InvoiceReview({ invoiceId, me, onClose }: { invoiceId: s
             ))}
           </TableBody>
         </Table>
+        {/* B6b: TDS per line, under the lines it is about */}
+        {detail.vendor && <TdsPanel invoiceId={invoiceId} status={detail.status} me={me} />}
       </div>
       <Caption1>
         Colours: green = read with confidence · orange = please check (also values learned from earlier corrections, with ↶ to undo) · red = missing or doubtful · blue = checked by a person. Hover a box to

@@ -16,6 +16,10 @@ permissionset 50121 "SP CONNECTOR POST"
         tabledata "Purchase Header" = RIMD,
         tabledata "Purchase Line" = RIMD,
         tabledata "Item Charge Assignment (Purch)" = RIMD,
+        // 1.5.1: BC keeps a copy of every purchase invoice / credit memo for its own APIs and
+        // updates it whenever a document is created or changed
+        tabledata "Purch. Inv. Entity Aggregate" = RIMD,
+        tabledata "Purch. Cr. Memo Entity Buffer" = RIMD,
         tabledata "Item Charge" = R,
         tabledata "Purch. Inv. Header" = R,
         tabledata "Purch. Cr. Memo Hdr." = R,
