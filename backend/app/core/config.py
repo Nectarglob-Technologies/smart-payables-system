@@ -84,6 +84,15 @@ class Settings(BaseSettings):
     bc_webhook_url: str = ""
     bc_webhook_secret: SecretStr = SecretStr("")  # sent back by BC with every notification
 
+    # Sign-in (docs\\sign_in.md): "local" = the "Signed in as" demo-user dropdown (development
+    # and automated tests only, refused unless APP_ENV=local); "entra" = Microsoft Entra ID
+    # sign-in with the users' Microsoft 365 accounts. None of these values is a secret.
+    auth_mode: Literal["local", "entra"] = "local"
+    entra_tenant_id: str = ""  # Directory (tenant) ID
+    entra_api_client_id: str = ""  # "Smart Payables API" app registration: Application (client) ID
+    entra_api_uri: str = ""  # its Application ID URI, e.g. api://<API client ID>
+    entra_web_client_id: str = ""  # "Smart Payables web" app registration: Application (client) ID
+
     # Invoices by email (mailbox intake): "none" = off, "fake" = a folder of .eml files
     # (MAIL_FAKE_FOLDER, for tests and demos), "graph" = a Microsoft 365 mailbox via Microsoft
     # Graph, signed in as an app registration with Mail.ReadWrite (docs\email_intake.md)

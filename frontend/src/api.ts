@@ -1,5 +1,7 @@
 // Small helpers for calling the backend (in development Vite forwards /api and /health).
-// Every call sends the demo user chosen in the user switcher (X-User-Email, local only).
+// Every call says who is signed in: with Microsoft sign-in (AUTH_MODE=entra) an access token
+// ("Authorization: Bearer", from auth.ts); locally the demo user chosen in the dropdown
+// (X-User-Email).
 
 export class ApiError extends Error {}
 
@@ -24,10 +26,26 @@ export function setUserEmail(email: string): void {
 }
 
 let memoryUser: string | null = getUserEmail();
+let tokenProvider: (() => Promise<string | null>) | null = null;
 
-function headers(json: boolean): HeadersInit {
+// Called by auth.ts once Microsoft sign-in is done.
+export function setTokenProvider(provider: () => Promise<string | null>): void {
+  tokenProvider = provider;
+}
+
+async function headers(json: boolean): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
-  if (memoryUser) result["X-User-Email"] = memoryUser;
+  if (tokenProvider) {
+    let token: string | null = null;
+    try {
+      token = await tokenProvider();
+    } catch {
+      throw new ApiError("Your sign-in has expired: signing you in again…");
+    }
+    if (token) result["Authorization"] = `Bearer ${token}`;
+  } else if (memoryUser) {
+    result["X-User-Email"] = memoryUser;
+  }
   if (json) result["Content-Type"] = "application/json";
   return result;
 }
@@ -41,10 +59,11 @@ async function handle<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-async function call<T>(url: string, init: RequestInit): Promise<T> {
+async function call<T>(url: string, init: RequestInit, json = false): Promise<T> {
+  const h = await headers(json);
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { ...init, headers: h });
   } catch {
     throw new ApiError(UNREACHABLE);
   }
@@ -52,34 +71,35 @@ async function call<T>(url: string, init: RequestInit): Promise<T> {
 }
 
 export function getJson<T>(url: string): Promise<T> {
-  return call<T>(url, { headers: headers(false) });
+  return call<T>(url, {});
 }
 
 export function postJson<T>(url: string, body?: unknown): Promise<T> {
-  return call<T>(url, {
-    method: "POST",
-    headers: headers(body !== undefined),
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  return call<T>(
+    url,
+    { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) },
+    body !== undefined,
+  );
 }
 
 export function putJson<T>(url: string, body: unknown): Promise<T> {
-  return call<T>(url, { method: "PUT", headers: headers(true), body: JSON.stringify(body) });
+  return call<T>(url, { method: "PUT", body: JSON.stringify(body) }, true);
 }
 
 export function postForm<T>(url: string, form: FormData): Promise<T> {
   // No Content-Type here: the browser sets the multipart boundary itself.
-  return call<T>(url, { method: "POST", headers: headers(false), body: form });
+  return call<T>(url, { method: "POST", body: form });
 }
 
 export function deleteJson<T>(url: string): Promise<T> {
-  return call<T>(url, { method: "DELETE", headers: headers(false) });
+  return call<T>(url, { method: "DELETE" });
 }
 
 export async function getBlob(url: string): Promise<Blob> {
+  const h = await headers(false);
   let response: Response;
   try {
-    response = await fetch(url, { headers: headers(false) });
+    response = await fetch(url, { headers: h });
   } catch {
     throw new ApiError(UNREACHABLE);
   }

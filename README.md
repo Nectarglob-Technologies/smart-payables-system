@@ -98,6 +98,14 @@ See `docs\approvals.md`. Ready invoices are approved (automatically, by an appro
 finance head), debit notes are created from "debit note" decisions, and approved documents
 are posted to BC. `scripts\fake_bc.ps1 fail-next-posting` tests posting failures.
 
+People sign in with their Microsoft 365 accounts (`AUTH_MODE=entra`, roles assigned in
+Microsoft Entra: `docs\sign_in.md`); locally the "Signed in as" dropdown still works
+(`AUTH_MODE=local`).
+
+Invoices can also arrive by email: a shared mailbox is read every 5 minutes and its PDF/image
+attachments become invoices (`docs\email_intake.md`; test it with `MAIL_PROVIDER=fake` and
+`scripts\fake_mail.ps1`).
+
 With your BC sandbox (B6a), approved invoices become purchase invoices in BC, created for an
 accountant to post (`ERP_POST_MODE=create`) or posted straight away (`post`). From B6b debit
 notes become credit memos, each line carries its TDS section (rule table `tds_sections`), and

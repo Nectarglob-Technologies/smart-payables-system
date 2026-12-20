@@ -17,6 +17,8 @@ import ItcPanel from "./ItcPanel";
 import MsmePanel from "./MsmePanel";
 import AttentionBadge from "./AttentionBadge";
 import UserSwitcher from "./UserSwitcher";
+import SignedInUser from "./SignedInUser";
+import { authMode, signOut } from "./auth";
 
 type TabId = "invoices" | "email" | "exceptions" | "approvals" | "debitnotes" | "itc" | "msme" | "health" | "sync" | "vendors" | "orders" | "jobs" | "activity" | "rules";
 
@@ -48,10 +50,20 @@ export default function App() {
         <Title1>Smart Payables</Title1>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <AttentionBadge key={version} onOpen={setTab} />
-          <UserSwitcher me={me} onChange={() => setVersion((v) => v + 1)} />
+          {authMode === "entra" ? (
+            <SignedInUser me={me} />
+          ) : (
+            <UserSwitcher me={me} onChange={() => setVersion((v) => v + 1)} />
+          )}
         </div>
       </div>
-      {meError && <Caption1>Sign-in: {meError}</Caption1>}
+      {meError && (
+        <Caption1>
+          Sign-in: {meError}
+          {authMode === "entra" && " "}
+          {authMode === "entra" && <a href="#" onClick={(e) => { e.preventDefault(); signOut(); }}>Sign in as someone else</a>}
+        </Caption1>
+      )}
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(data.value as TabId)}>
         <Tab value="invoices">Invoices</Tab>
         <Tab value="email">Email intake</Tab>

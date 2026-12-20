@@ -46,6 +46,33 @@ ORDER BY u.display_name
 
 TOUCH_LAST_LOGIN = "UPDATE pay.app_user SET last_login_at = now() WHERE id = :user_id"
 
+# Microsoft Entra sign-in: the user row is created or updated from the token (first sign-in)
+FIND_ENTRA_USER = """
+SELECT id, is_active FROM pay.app_user
+WHERE tenant_id = :tenant_id AND (entra_object_id = CAST(:object_id AS uuid) OR email = :email)
+ORDER BY (entra_object_id = CAST(:object_id AS uuid)) DESC NULLS LAST
+LIMIT 1
+"""
+
+INSERT_ENTRA_USER = """
+INSERT INTO pay.app_user (tenant_id, entra_object_id, email, display_name, last_login_at)
+VALUES (:tenant_id, CAST(:object_id AS uuid), :email, :display_name, now())
+RETURNING id
+"""
+
+UPDATE_ENTRA_USER = """
+UPDATE pay.app_user
+SET entra_object_id = CAST(:object_id AS uuid), email = :email, display_name = :display_name,
+    last_login_at = now(), updated_at = now()
+WHERE id = :user_id
+"""
+
+REMOVE_OTHER_ROLES = """
+DELETE FROM pay.user_company_role
+WHERE user_id = :user_id AND company_id = :company_id
+  AND NOT (role = ANY(CAST(:roles AS text[])))
+"""
+
 # ------------------------------------------------------------------ audit log (append-only)
 
 INSERT_AUDIT = """

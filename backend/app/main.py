@@ -2,11 +2,12 @@
 
 from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     approvals,
+    auth,
     bc,
     compliance,
     email,
@@ -16,6 +17,7 @@ from app.api import (
     platform,
     workbench,
 )
+from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.context import new_request_id, request_id_var
 
@@ -46,15 +48,13 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Request-ID"],
     )
-    app.include_router(health.router)
-    app.include_router(bc.router)
-    app.include_router(platform.router)
-    app.include_router(invoices.router)
-    app.include_router(exceptions.router)
-    app.include_router(approvals.router)
-    app.include_router(compliance.router)
-    app.include_router(workbench.router)
-    app.include_router(email.router)
+    app.include_router(health.router)  # public: liveness checks
+    app.include_router(auth.router)  # public: what the web app needs to sign in
+    # everything else: only for a signed-in user (with AUTH_MODE=entra a valid Microsoft
+    # token; endpoints that need a role check it on top of this)
+    signed_in = [Depends(get_current_user)]
+    for module in (bc, platform, invoices, exceptions, approvals, compliance, workbench, email):
+        app.include_router(module.router, dependencies=signed_in)
     return app
 
 

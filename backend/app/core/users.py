@@ -68,6 +68,57 @@ def load_user(session: Session, company: CompanyContext, email: str) -> CurrentU
     return CurrentUser(row.id, row.email, row.display_name, frozenset(row.roles), company)
 
 
+# Entra users already brought up to date, with the roles they had: a request only touches the
+# database again when the roles in the token change, or after a while (last sign-in time)
+_SYNCED: dict[tuple[uuid.UUID, uuid.UUID], tuple[frozenset[str], float]] = {}
+SYNC_SECONDS = 300
+
+
+class UserBlocked(Exception):
+    """The user exists but was switched off in Smart Payables."""
+
+
+def sync_entra_user(
+    session: Session,
+    company: CompanyContext,
+    object_id: uuid.UUID,
+    email: str,
+    display_name: str,
+    token_roles: frozenset[str],
+) -> CurrentUser | None:
+    """The signed-in Microsoft user as a Smart Payables user: created at the first sign-in,
+    name, email and roles kept as Entra says (roles not known to Smart Payables are ignored).
+    The caller commits."""
+    import time
+
+    roles = frozenset(r for r in token_roles if r in ROLES)
+    key = (company.company_id, object_id)
+    seen = _SYNCED.get(key)
+    if seen is None or seen[0] != roles or time.time() - seen[1] > SYNC_SECONDS:
+        params = {"tenant_id": company.tenant_id, "object_id": str(object_id), "email": email,
+                  "display_name": display_name}  # fmt: skip
+        row = session.execute(text(q.FIND_ENTRA_USER), params).first()
+        if row is not None and not row.is_active:
+            raise UserBlocked(email)
+        if row is None:
+            user_id = session.execute(text(q.INSERT_ENTRA_USER), params).scalar_one()
+        else:
+            user_id = row.id
+            session.execute(text(q.UPDATE_ENTRA_USER), {**params, "user_id": user_id})
+        session.execute(
+            text(q.REMOVE_OTHER_ROLES),
+            {"user_id": user_id, "company_id": company.company_id, "roles": sorted(roles)},
+        )
+        for role in roles:
+            session.execute(
+                text(q.ADD_USER_ROLE),
+                {"user_id": user_id, "company_id": company.company_id, "role": role},
+            )
+        session.commit()
+        _SYNCED[key] = (roles, time.time())
+    return load_user(session, company, email)
+
+
 def seed_demo_users(session: Session, company: CompanyContext) -> int:
     for email, name, roles in DEMO_USERS:
         user_id = session.execute(

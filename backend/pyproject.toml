@@ -15,6 +15,7 @@ dependencies = [
     "azure-ai-documentintelligence>=1.0.0",  # OCR (AI_PROVIDER=azure, A4d)
     "cryptography>=42",  # e-invoice QR signature check (B1)
     "pypdf>=4",  # page count before calling Azure (B1: AZURE_DI_MAX_PAGES)
+    "pyjwt[crypto]>=2.8",  # Microsoft Entra sign-in: checking access tokens (AUTH_MODE=entra)
 ]
 
 # Optional: GoRules ZEN rules engine (scripts\setup.ps1 runs "uv sync --extra zen").
@@ -59,6 +60,7 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 "tests/test_itc_msme_db.py" = ["S101", "E501", "F811"]
 "tests/test_b6b_db.py" = ["S101", "E501", "F811"]
 "tests/test_email_intake_db.py" = ["S101", "E501", "F811"]
+"tests/test_auth_db.py" = ["S101", "E501", "F811"]
 "tests/test_end_to_end_db.py" = ["S101", "E501", "F811"]
 # A9: migrations are fixed history (never edited once applied); their SQL holds only constants
 "migrations/versions/*" = ["E501", "S608"]

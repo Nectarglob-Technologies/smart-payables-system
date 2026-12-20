@@ -6,7 +6,10 @@ and 2), a script, or another ERP. All paths start with `http://localhost:8000/ap
 full, always-current list with request and response fields is the interactive page
 **http://localhost:8000/docs** (generated from the code).
 
-**Who is calling:** for now the `X-User-Email` header (the user switcher; no header = admin).
+**Who is calling:** with `AUTH_MODE=entra`, a Microsoft access token for *Smart Payables API*
+(`Authorization: Bearer …`, see `docs\sign_in.md`); every endpoint except `/health` and
+`/auth/config` needs it. With `AUTH_MODE=local` (development), the `X-User-Email` header (the
+user switcher; no header = admin), as in the PowerShell examples below.
 Roles are checked on every call exactly as in the app. Before go-live this becomes a real
 login (Microsoft Entra ID) for people and a service identity for BC: see the deployment phase.
 
@@ -81,6 +84,7 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | Division / Location of an invoice line (B4b; all empty = automatic) | `PUT /invoices/{id}/lines/{line_no}/dimensions` `{"location_code", "dimension_1_code", "dimension_2_code"}` |
 | Vendor defaults for lines without a PO (B4b) | `PUT /vendors/{erp_no}/defaults` |
 | What we learned about a vendor; forget a lesson (B4b) | `GET /vendors/{erp_no}/learning`, `DELETE /vendors/{erp_no}/lessons/{id}` |
+| Sign-in settings for the web app (public) | `GET /auth/config` |
 | Emails of the invoice mailbox, with each attachment's outcome | `GET /email/messages` |
 | Check the mailbox now (AP clerk, AP manager) | `POST /email/poll` |
 | TDS per line and expected TDS (B6b) | `GET /invoices/{id}/tds` |
