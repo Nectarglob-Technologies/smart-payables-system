@@ -53,6 +53,15 @@ login (Microsoft Entra ID) for people and a service identity for BC: see the dep
 | Posting failed: retry | `POST /exceptions/{id}/retry-posting` |
 | What needs me (badge) | `GET /attention` |
 
+## Notifications
+
+| Action | Method and path |
+|---|---|
+| The emails sent (newest first), by team / status | `GET /notifications?team=tax&status=failed` |
+| One email as sent (HTML) | `GET /notifications/{id}/body` |
+| Send a test email to a team (AP manager, admin) | `POST /notifications/test` `{"team": "tax"}` |
+| Send a failed one again (AP manager, admin) | `POST /notifications/{id}/retry` |
+
 ## Approvals and debit notes
 
 | Action | Method and path |

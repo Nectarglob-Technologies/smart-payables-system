@@ -138,7 +138,8 @@ def test_the_same_file_twice_and_the_sender_check_on_the_invoice(
     _email(box.folder, "resent", "lookalike@punefasteners-in.example", ("BC.pdf", pdf))
     email_intake.poll(session, company, box, storage, RULES)
     messages = _messages(session, company)
-    assert messages["Invoice resent"]["status"] == "processed"
+    assert messages["Invoice resent"]["status"] == "rejected"  # nothing new in it
+    assert messages["Invoice resent"]["reason"].startswith("Already received, nothing new")
     (file,) = messages["Invoice resent"]["attachments"]
     assert file["outcome"] == "duplicate" and "Already uploaded" in file["reason"]
 

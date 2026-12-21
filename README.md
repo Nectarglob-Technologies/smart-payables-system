@@ -106,6 +106,11 @@ Invoices can also arrive by email: a shared mailbox is read every 5 minutes and 
 attachments become invoices (`docs\email_intake.md`; test it with `MAIL_PROVIDER=fake` and
 `scripts\fake_mail.ps1`).
 
+The team that has to act gets an email: a new exception goes to the team it's routed to, an
+approval to the approver, the decision back to AP (`docs\notifications.md`). While testing,
+`NOTIFY_TEST_RECIPIENT` sends everything to one address, marked `[SP TEST → Tax team]` etc.;
+the Notifications tab lists every email by team.
+
 With your BC sandbox (B6a), approved invoices become purchase invoices in BC, created for an
 accountant to post (`ERP_POST_MODE=create`) or posted straight away (`post`). From B6b debit
 notes become credit memos, each line carries its TDS section (rule table `tds_sections`), and

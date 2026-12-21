@@ -15,7 +15,13 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
-from app.integrations.mail.base import Folder, MailAttachment, MailError, MailMessage
+from app.integrations.mail.base import (
+    Folder,
+    MailAttachment,
+    MailError,
+    MailMessage,
+    OutgoingMail,
+)
 
 
 class FakeMailbox:
@@ -39,6 +45,26 @@ class FakeMailbox:
         if destination.exists():  # the same file name handled before: keep both
             destination = target / f"{source.stem}-{datetime.now(UTC):%H%M%S%f}{source.suffix}"
         source.replace(destination)
+
+    def send_mail(self, mail: OutgoingMail) -> None:
+        """Notifications (NOTIFY_PROVIDER=fake): written into <folder>\\Sent as .eml files,
+        which open in Outlook with a double-click."""
+        from email.utils import format_datetime, make_msgid
+
+        message = EmailMessage()
+        message["From"] = self.address
+        message["To"] = ", ".join(mail.to)
+        message["Subject"] = mail.subject
+        message["Date"] = format_datetime(datetime.now(UTC))
+        message["Message-ID"] = make_msgid(domain="smart-payables.local")
+        for name, value in mail.headers.items():
+            message[name] = value
+        message.set_content("This email needs an HTML viewer.")
+        message.add_alternative(mail.html, subtype="html")
+        sent = self.folder / "Sent"
+        sent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+        (sent / f"{stamp}.eml").write_bytes(bytes(message))
 
 
 def read_eml(path: Path) -> MailMessage:

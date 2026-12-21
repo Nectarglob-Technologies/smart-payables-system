@@ -120,6 +120,12 @@ def start_approval(
             "hours": APPROVAL_HOURS,
         },
     )
+    from app.services import notifications
+
+    notifications.approval_requested(
+        session, company.company_id, request_id, subject_type, subject_id, role, amount, label,
+        APPROVAL_HOURS,
+    )  # fmt: skip
     audit.record(
         session,
         actor,
@@ -166,6 +172,12 @@ def decide(
     session.execute(text(q.COMPLETE_REQUEST), {"status": final, "request_id": request_id})
     subject_type, subject_id = request.subject_type, request.subject_id
     actor = audit.actor_for(user)
+    from app.services import notifications
+
+    notifications.approval_decided(
+        session, user.company.company_id, request_id, subject_type, subject_id, decision,
+        user.display_name, comment,
+    )  # fmt: skip
 
     if decision == "approve":
         audit.record(

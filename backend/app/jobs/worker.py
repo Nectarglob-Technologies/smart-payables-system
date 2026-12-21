@@ -55,6 +55,8 @@ class Worker:
             for name, job_type, payload, seconds in ALWAYS_SCHEDULES:
                 if job_type == "email.poll" and self.settings.mail_provider == "none":
                     continue  # email intake off: no empty job every 5 minutes
+                if job_type == "notify.send" and self.settings.notify_provider == "none":
+                    continue
                 session.execute(
                     text(INSERT_SCHEDULE_IF_MISSING),
                     {

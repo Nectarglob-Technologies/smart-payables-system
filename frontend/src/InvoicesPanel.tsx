@@ -18,6 +18,7 @@ import {
 } from "@fluentui/react-components";
 import { ApiError, formatDate, formatDateTime, formatMoney, getJson, hasRole, Me, postForm, postJson } from "./api";
 import InvoiceReview from "./InvoiceReview";
+import { forgetDeepLink, takeDeepLink } from "./deepLink";
 
 interface Row {
   document_id: string;
@@ -98,7 +99,7 @@ export default function InvoicesPanel({ me }: { me: Me | null }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(() => takeDeepLink("invoice")); // email link
   const fileInput = useRef<HTMLInputElement>(null);
   const canUpload = hasRole(me, "ap_clerk", "ap_manager");
   const isManager = hasRole(me, "ap_manager");
@@ -157,6 +158,7 @@ export default function InvoicesPanel({ me }: { me: Me | null }) {
         invoiceId={openId}
         me={me}
         onClose={() => {
+          forgetDeepLink("invoice");
           setOpenId(null);
           load();
         }}

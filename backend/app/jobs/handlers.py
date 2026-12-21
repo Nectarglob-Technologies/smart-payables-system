@@ -59,6 +59,7 @@ ALWAYS_SCHEDULES: tuple[tuple[str, str, dict[str, Any], int], ...] = (
     ("bc-webhooks", "bc.webhooks", {}, 6 * 3600),
     ("bc-sync-full", "bc.sync", {"mode": "full"}, 86400),
     ("email-poll", "email.poll", {}, 300),  # invoices by email (MAIL_PROVIDER); off = no-op
+    ("notify-send", "notify.send", {}, 120),  # retries of email notifications (NOTIFY_PROVIDER)
 )
 
 
@@ -128,6 +129,19 @@ def email_poll(ctx: JobContext) -> dict[str, Any]:
         email_intake.Rules.from_settings(ctx.settings),
         ctx.settings.mail_batch_size,
     )
+
+
+@handler("notify.send")
+def notify_send(ctx: JobContext) -> dict[str, Any]:
+    """Sends the queued email notifications (NOTIFY_PROVIDER). Queued as soon as one is
+    written; the repeating run every 2 minutes tries failed sends again (3 times)."""
+    from app.integrations.mail.factory import get_sender
+    from app.services import notifications
+
+    sender = get_sender(ctx.settings)
+    if sender is None:
+        return {"skipped": "NOTIFY_PROVIDER=none"}
+    return notifications.send_queued(ctx.session, sender, ctx.settings)
 
 
 @handler("invoice.extract")

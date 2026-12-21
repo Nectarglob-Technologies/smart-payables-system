@@ -288,6 +288,10 @@ def save_result(
             "already in the system",
             source_table="duplicate_candidate",
         )
+    if values["status"] == "needs_review":
+        from app.services import notifications
+
+        notifications.invoice_needs_review(session, company.company_id, invoice_id)
     return SavedInvoice(
         invoice_id,
         values["status"],

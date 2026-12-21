@@ -8,8 +8,9 @@ Every 5 minutes (job "email.poll", or "Check mailbox now" on the Email intake ta
    CONTENT, not its name, and at most MAIL_MAX_FILE_MB; a password-protected PDF fails
 3. an accepted file goes through the same path as an upload on the Invoices tab (storage,
    exact-copy check, AI reading); the invoice that comes out of it is reviewed as usual
-4. the email is moved out of the inbox: Processed (at least one invoice file),
-   Rejected (no allowed file) or Failed (a file couldn't be read)
+4. the email is moved out of the inbox: Processed (at least one new invoice file),
+   Rejected (no new invoice file: none allowed, or all received before) or Failed (a file
+   couldn't be read: a technical problem to look at)
 
 Each email is handled once (its Internet Message-ID is kept). The sender is compared with the
 vendors' email addresses from BC: an unknown sender is processed but flagged (on the Email
@@ -181,7 +182,7 @@ def handle(
             session, company, storage, rules, message, email_id, attachment
         )
         outcomes[outcome] += 1
-        if outcome in ("refused", "failed"):
+        if outcome in ("refused", "failed", "duplicate"):
             reasons.append(f"{attachment.name}: {reason}")
         session.execute(
             text(INSERT_ATTACHMENT),
@@ -195,8 +196,9 @@ def handle(
             reason = "Some files were not taken: " + "; ".join(reasons)
     elif outcomes["failed"]:
         status, reason = "failed", "; ".join(reasons)
-    elif outcomes["duplicate"]:
-        status, reason = "processed", "All invoice files were received before (nothing new)"
+    elif outcomes["duplicate"]:  # nothing new in it: rejected, saying where the invoice is
+        status = "rejected"
+        reason = "Already received, nothing new: " + "; ".join(reasons)
     else:
         status = "rejected"
         reason = "; ".join(reasons) if reasons else "No attachment: nothing to read"

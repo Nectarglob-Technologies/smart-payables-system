@@ -10,6 +10,7 @@ import BcSyncPanel from "./BcSyncPanel";
 import VendorsPanel from "./VendorsPanel";
 import OrdersPanel from "./OrdersPanel";
 import EmailPanel from "./EmailPanel";
+import NotificationsPanel from "./NotificationsPanel";
 import JobsPanel from "./JobsPanel";
 import ActivityPanel from "./ActivityPanel";
 import RulesPanel from "./RulesPanel";
@@ -19,11 +20,12 @@ import AttentionBadge from "./AttentionBadge";
 import UserSwitcher from "./UserSwitcher";
 import SignedInUser from "./SignedInUser";
 import { authMode, signOut } from "./auth";
+import { forgetDeepLink, takeDeepLink } from "./deepLink";
 
-type TabId = "invoices" | "email" | "exceptions" | "approvals" | "debitnotes" | "itc" | "msme" | "health" | "sync" | "vendors" | "orders" | "jobs" | "activity" | "rules";
+type TabId = "invoices" | "email" | "notifications" | "exceptions" | "approvals" | "debitnotes" | "itc" | "msme" | "health" | "sync" | "vendors" | "orders" | "jobs" | "activity" | "rules";
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>("invoices");
+  const [tab, setTab] = useState<TabId>(() => (takeDeepLink("tab") as TabId | null) ?? "invoices");
   const [me, setMe] = useState<Me | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [version, setVersion] = useState(0); // bumps when the user changes: panels reload
@@ -43,6 +45,7 @@ export default function App() {
   useEffect(loadMe, [loadMe, version]);
 
   const canSeeActivity = hasRole(me, "ap_manager", "finance_head");
+  const canSeeNotifications = hasRole(me, "admin", "ap_manager", "ap_clerk", "finance_head");
 
   return (
     <main style={{ padding: 48, display: "flex", flexDirection: "column", gap: 24 }}>
@@ -64,9 +67,17 @@ export default function App() {
           {authMode === "entra" && <a href="#" onClick={(e) => { e.preventDefault(); signOut(); }}>Sign in as someone else</a>}
         </Caption1>
       )}
-      <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(data.value as TabId)}>
+      <TabList
+        selectedValue={tab}
+        onTabSelect={(_, data) => {
+          forgetDeepLink("tab");
+          forgetDeepLink("invoice");
+          setTab(data.value as TabId);
+        }}
+      >
         <Tab value="invoices">Invoices</Tab>
         <Tab value="email">Email intake</Tab>
+        {canSeeNotifications && <Tab value="notifications">Notifications</Tab>}
         <Tab value="exceptions">Exceptions</Tab>
         <Tab value="approvals">Approvals</Tab>
         <Tab value="debitnotes">Debit notes</Tab>
@@ -83,6 +94,7 @@ export default function App() {
       <div key={version}>
         {tab === "invoices" && <InvoicesPanel me={me} />}
         {tab === "email" && <EmailPanel me={me} />}
+        {tab === "notifications" && canSeeNotifications && <NotificationsPanel me={me} />}
         {tab === "exceptions" && <ExceptionsPanel me={me} />}
         {tab === "approvals" && <ApprovalsPanel me={me} />}
         {tab === "debitnotes" && <DebitNotesPanel me={me} />}

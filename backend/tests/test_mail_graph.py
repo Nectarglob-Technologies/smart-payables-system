@@ -10,7 +10,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.integrations.mail.base import MailError
+from app.integrations.mail.base import MailError, OutgoingMail
 from app.integrations.mail.fake import FakeMailbox, read_eml
 from app.integrations.mail.graph import GraphMailbox
 from app.services.email_intake import file_kind
@@ -25,6 +25,7 @@ class Graph:
         self.folders = {name: f"folder-{name}" for name in folders or []}
         self.deny = deny
         self.moved: list[tuple[str, str]] = []
+        self.sent: list[dict[str, Any]] = []
         self.logins = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -65,6 +66,9 @@ class Graph:
             name = json.loads(request.content)["displayName"]
             self.folders[name] = f"folder-{name}"
             return httpx.Response(201, json={"id": self.folders[name]})
+        if path.endswith("/sendMail"):
+            self.sent.append(json.loads(request.content))
+            return httpx.Response(202)
         if path.endswith("/move"):
             self.moved.append((path.split("/")[-2], json.loads(request.content)["destinationId"]))
             return httpx.Response(201, json={"id": "AAMk1-moved"})
@@ -146,3 +150,35 @@ def test_the_fake_mailbox_reads_eml_files_and_moves_them(tmp_path: Path) -> None
     assert (tmp_path / "Processed" / "a.eml").exists() and not (inbox / "a.eml").exists()
     with pytest.raises(MailError):
         box.move(found, "Processed")
+
+
+MAIL = OutgoingMail(
+    to=["tester@example.com"],
+    subject="[SP TEST \u2192 Tax team] Action needed",
+    html="<p>Hello</p>",
+    headers={"X-SP-Team": "Tax team", "X-SP-Event": "exception.opened"},
+)
+
+
+def test_sends_notifications_with_the_team_headers() -> None:
+    graph = Graph()
+    _box(graph).send_mail(MAIL)
+    (sent,) = graph.sent
+    assert sent["saveToSentItems"] is True
+    message = sent["message"]
+    assert message["subject"] == MAIL.subject
+    assert message["body"] == {"contentType": "HTML", "content": "<p>Hello</p>"}
+    assert message["toRecipients"] == [{"emailAddress": {"address": "tester@example.com"}}]
+    assert {"name": "X-SP-Team", "value": "Tax team"} in message["internetMessageHeaders"]
+
+
+def test_sending_without_mail_send_says_what_to_do() -> None:
+    with pytest.raises(MailError, match="Application Mail.Send"):
+        _box(Graph(deny=True)).send_mail(MAIL)
+
+
+def test_the_fake_sender_writes_eml_files(tmp_path: Path) -> None:
+    FakeMailbox(tmp_path, "ap@example.com").send_mail(MAIL)
+    (written,) = (tmp_path / "Sent").glob("*.eml")
+    text = written.read_text()
+    assert "X-SP-Team: Tax team" in text and "tester@example.com" in text

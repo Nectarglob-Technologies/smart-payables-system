@@ -50,3 +50,19 @@ class Mailbox(Protocol):
     def move(self, message: MailMessage, folder: Folder) -> None:
         """Moves the email out of the inbox into Processed, Rejected or Failed."""
         ...
+
+
+@dataclass
+class OutgoingMail:
+    """A notification email (the job "notify.send" sends it)."""
+
+    to: list[str]
+    subject: str
+    html: str
+    headers: dict[str, str] = field(default_factory=dict)  # e.g. X-SP-Team
+
+
+class MailSender(Protocol):
+    address: str
+
+    def send_mail(self, mail: OutgoingMail) -> None: ...

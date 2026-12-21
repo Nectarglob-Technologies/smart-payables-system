@@ -9,6 +9,7 @@ import {
   type AccountInfo,
 } from "@azure/msal-browser";
 import { setTokenProvider } from "./api";
+import { rememberDeepLink } from "./deepLink";
 
 interface AuthConfig {
   mode: "local" | "entra";
@@ -64,6 +65,7 @@ export async function startAuth(): Promise<AuthState> {
     const result = await msal.handleRedirectPromise(); // back from Microsoft's page?
     account = result?.account ?? msal.getActiveAccount() ?? msal.getAllAccounts()[0] ?? null;
     if (!account) {
+      rememberDeepLink(); // a link from a notification email survives the sign-in page
       await msal.loginRedirect({ scopes });
       return { mode: "entra", ready: false };
     }

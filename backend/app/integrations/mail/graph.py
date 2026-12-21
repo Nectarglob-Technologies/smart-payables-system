@@ -17,7 +17,13 @@ from urllib.parse import quote
 import httpx
 
 from app.core.config import Settings
-from app.integrations.mail.base import Folder, MailAttachment, MailError, MailMessage
+from app.integrations.mail.base import (
+    Folder,
+    MailAttachment,
+    MailError,
+    MailMessage,
+    OutgoingMail,
+)
 
 LOGIN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -37,11 +43,13 @@ class GraphMailbox:
         settings: Settings,
         http: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        address: str | None = None,  # another mailbox than MAIL_MAILBOX (the notifications')
     ) -> None:
+        mailbox = (address or settings.mail_mailbox).strip()
         missing = [
             name
             for name, value in (
-                ("MAIL_MAILBOX", settings.mail_mailbox),
+                ("MAIL_MAILBOX", mailbox),
                 ("MAIL_TENANT_ID", settings.mail_tenant_id),
                 ("MAIL_CLIENT_ID", settings.mail_client_id),
                 ("MAIL_CLIENT_SECRET", settings.mail_client_secret.get_secret_value()),
@@ -53,12 +61,12 @@ class GraphMailbox:
                 f"Missing in backend\\.env for MAIL_PROVIDER=graph: {', '.join(missing)}"
             )
         self._settings = settings
-        self.address = settings.mail_mailbox
+        self.address = mailbox
         self._http = http or httpx.Client(timeout=60)
         self._sleep = sleep
         self._token: str | None = None
         self._folders: dict[str, str] = {}
-        self._root = f"{GRAPH}/users/{quote(settings.mail_mailbox)}"
+        self._root = f"{GRAPH}/users/{quote(mailbox)}"
 
     # ------------------------------------------------------------------ Mailbox
 
@@ -79,6 +87,40 @@ class GraphMailbox:
             "POST",
             f"{self._root}/messages/{quote(message.id)}/move",
             json_body={"destinationId": self._folder_id(folder)},
+        )
+
+    def send_mail(self, mail: OutgoingMail) -> None:
+        """A notification, sent from this mailbox (Exchange role "Application Mail.Send")."""
+        try:
+            self._send_mail(mail)
+        except MailError as e:
+            text = str(e)
+            if "Microsoft Graph 403" in text:
+                text = text.split(" (the app needs")[0] + (
+                    f" (the app needs the Exchange role 'Application Mail.Send' on {self.address}:"
+                    " docs\\notifications.md, step 2)"
+                )
+            elif "Microsoft Graph 404" in text:
+                text = text.split(" (check")[0] + (
+                    f" (check NOTIFY_SENDER / MAIL_MAILBOX: is {self.address} a real mailbox?)"
+                )
+            raise MailError(text) from e
+
+    def _send_mail(self, mail: OutgoingMail) -> None:
+        self._call(
+            "POST",
+            f"{self._root}/sendMail",
+            json_body={
+                "message": {
+                    "subject": mail.subject,
+                    "body": {"contentType": "HTML", "content": mail.html},
+                    "toRecipients": [{"emailAddress": {"address": a}} for a in mail.to],
+                    "internetMessageHeaders": [
+                        {"name": k, "value": v} for k, v in mail.headers.items()
+                    ],
+                },
+                "saveToSentItems": True,
+            },
         )
 
     # ------------------------------------------------------------------ helpers

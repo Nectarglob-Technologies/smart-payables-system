@@ -89,7 +89,14 @@ def open_exception(
         text(q.INSERT_ASSIGNMENT),
         {"exception_id": exception_id, "role": r.role, "user_id": None, "by": None, "note": None},
     )
-    return uuid.UUID(str(exception_id))
+    exception_id = uuid.UUID(str(exception_id))
+    from app.services import notifications
+
+    notifications.exception_opened(
+        session, company_id, invoice_id, exception_id, exception_type, summary,
+        r.role, _max_severity(r.severity, severity), r.sla_hours,
+    )  # fmt: skip
+    return exception_id
 
 
 # ------------------------------------------------------------------ reading
@@ -321,6 +328,16 @@ def reassign(
         text(q.INSERT_ASSIGNMENT),
         {"exception_id": exc.id, "role": role, "user_id": user_id, "by": user.id,
          "note": (note or "").strip()[:500] or None},
+    )  # fmt: skip
+    from app.services import notifications
+
+    hand_offs = session.execute(
+        text("SELECT count(*) FROM pay.exception_assignment WHERE exception_id = :id"),
+        {"id": exc.id},
+    ).scalar_one()
+    notifications.exception_reassigned(
+        session, user.company.company_id, exc, role, user.display_name, name,
+        (note or "").strip() or None, int(hand_offs),
     )  # fmt: skip
     who = f"{name}, {rs.TEAMS[role]}" if name else rs.TEAMS[role]
     body = f"Passed to {who}" + (f": {note.strip()}" if note and note.strip() else "")

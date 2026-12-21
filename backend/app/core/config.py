@@ -107,6 +107,23 @@ class Settings(BaseSettings):
     mail_min_image_kb: int = 10  # smaller images (logos, signatures) are ignored
     mail_batch_size: int = 25  # emails handled per run (every 5 minutes)
 
+    # Email notifications (docs\notifications.md): "none" = off, "fake" = written as .eml
+    # files into <MAIL_FAKE_FOLDER>\Sent, "graph" = sent through Microsoft 365 with the MAIL_*
+    # app registration (it needs the Exchange role "Application Mail.Send" on NOTIFY_SENDER)
+    notify_provider: Literal["none", "fake", "graph"] = "none"
+    notify_sender: str = ""  # the mailbox they're sent from; empty = MAIL_MAILBOX
+    # Testing: when set, EVERY notification goes to this one address instead of the team,
+    # with "[SP TEST -> <team>]" in the subject and who it was meant for at the top
+    notify_test_recipient: str = ""
+    # Optional team mailboxes instead of each person with the role, e.g.
+    # "tax=tax-team@company.com;stores=stores@company.com"
+    notify_team_addresses: str = ""
+    notify_events: str = (
+        "exception.opened,exception.reassigned,exception.escalated,approval.requested,"
+        "approval.decided,invoice.needs_review"
+    )
+    app_base_url: str = "http://localhost:5173"  # for the "Open in Smart Payables" links
+
     # Background worker (scripts\run_worker.ps1)
     worker_poll_seconds: float = 2.0
     bc_sync_interval_minutes: int = 15  # how often the worker runs a delta BC sync; 0 = never
@@ -132,6 +149,16 @@ class Settings(BaseSettings):
         """Storage folder; a relative path is taken as inside backend/."""
         root = self.storage_local_root
         return root if root.is_absolute() else BACKEND_DIR / root
+
+    @property
+    def notify_team_map(self) -> dict[str, list[str]]:
+        """role -> team mailbox address(es), from NOTIFY_TEAM_ADDRESSES."""
+        out: dict[str, list[str]] = {}
+        for part in self.notify_team_addresses.replace(",", ";").split(";"):
+            role, _, addresses = part.partition("=")
+            if role.strip() and addresses.strip():
+                out[role.strip().lower()] = [a.strip() for a in addresses.split("|") if a.strip()]
+        return out
 
     @property
     def mail_fake_root(self) -> Path:

@@ -7,7 +7,8 @@ waiting for the vendor (or for goods) aren't escalated.
 
 Approvals past their 48 hours can also be decided by the finance head (four eyes still apply).
 
-Notifications are in the app only: the badge in the header counts what needs the user.
+The badge in the header counts what needs the user; the team it's escalated to also gets an
+email (app/services/notifications.py).
 """
 
 from datetime import UTC, datetime
@@ -109,6 +110,11 @@ def run(session: Session, company: CompanyContext, now: datetime | None = None) 
                     "exception_id": exc.id,
                     "body": f"Past its deadline: escalated to the {ROLE_NAMES[target]}.",
                 },
+            )
+            from app.services import notifications
+
+            notifications.exception_escalated(
+                session, company.company_id, exc.id, target, level + 1
             )
             escalated += 1
     overdue_approvals = int(

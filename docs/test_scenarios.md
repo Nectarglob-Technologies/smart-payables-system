@@ -217,7 +217,23 @@ Set `MAIL_PROVIDER=fake` in `backend\.env` (fake environment), restart the worke
 | Logo and a wrong file | `scripts\fake_mail.ps1 F -Logo -Bad invoice.pdf.exe` | F accepted; logo.png *ignored*; invoice.pdf.exe *refused* (not a real PDF) |
 | Nothing to read | `scripts\fake_mail.ps1 -Bad statement.xlsx` | Email *rejected*, moved to Rejected |
 | Unknown sender | `scripts\fake_mail.ps1 D -From someone@gmail.com` | "unknown sender"; on the invoice a warning banner and the check *email_sender* = warn |
-| Same file twice | `scripts\fake_mail.ps1 E -Original`, twice | Second email: the file is *duplicate*, nothing read again |
+| Same file twice | `scripts\fake_mail.ps1 E -Original`, twice | Second email: the file is *duplicate*, nothing read again; the email is *rejected* ("Already received, nothing new: … as invoice …") |
+
+## Notifications: try it with the fake sender
+
+Set `NOTIFY_PROVIDER=fake` and `NOTIFY_TEST_RECIPIENT=you@yourdomain.com`, restart the worker
+and the API. Emails are saved in `backend\mailbox\Sent`; the Notifications tab lists them.
+
+| Try | How | Expect |
+|---|---|---|
+| Test email | Notifications → pick *Tax team* → **Send a test email** | A row "For team: Tax team", *sent*, meant for neha@… → sent to you; subject `[SP TEST → Tax team] Test email from Smart Payables` |
+| A new invoice | Upload sample A | *New invoice to review* for the AP team |
+| Waiting for approval | Sample A (₹1,27,440) after review | *Waiting for approval* for **Approvers** (Suresh, Meera); the button opens that invoice |
+| Decided | Approve it as Suresh | *Approval decided* "Approved: invoice …" for the AP team |
+| Exception | Sample X-BANK (new bank account) | *Exception opened* for the **Vendor master team** (bank change), subject `[SP TEST → Vendor master team] Action needed: bank change …` |
+| Passed on | As Kavita (AP manager): Exceptions → pass it to Purchase with a note | *Exception passed on* for the **Purchase team**, with your note |
+| Filter | Notifications → team *Tax team* | Only the Tax team's emails |
+| Off | `NOTIFY_PROVIDER=none` | Rows still appear, *skipped* "Notifications are off" |
 
 ## Changing the data in tests
 

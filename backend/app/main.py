@@ -14,6 +14,7 @@ from app.api import (
     exceptions,
     health,
     invoices,
+    notifications,
     platform,
     workbench,
 )
@@ -53,7 +54,17 @@ def create_app() -> FastAPI:
     # everything else: only for a signed-in user (with AUTH_MODE=entra a valid Microsoft
     # token; endpoints that need a role check it on top of this)
     signed_in = [Depends(get_current_user)]
-    for module in (bc, platform, invoices, exceptions, approvals, compliance, workbench, email):
+    for module in (
+        bc,
+        platform,
+        invoices,
+        exceptions,
+        approvals,
+        compliance,
+        workbench,
+        email,
+        notifications,
+    ):
         app.include_router(module.router, dependencies=signed_in)
     return app
 

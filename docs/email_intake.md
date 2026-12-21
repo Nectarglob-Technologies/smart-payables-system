@@ -19,9 +19,12 @@ the AI, then reviewed, validated, matched, approved and sent to BC as usual.
 
 The email is then moved out of the inbox into one of three folders (created the first time):
 
-- **Processed**: at least one invoice file was accepted (or everything was already received).
-- **Rejected**: no invoice file in it.
-- **Failed**: a file couldn't be read. Ask the vendor for a new copy.
+- **Processed**: at least one **new** invoice file was accepted.
+- **Rejected**: nothing new to read: no allowed file in it, or every invoice file was received
+  before (the reason names the invoice it already became). No action needed, except perhaps
+  telling the vendor.
+- **Failed**: a file couldn't be read (password-protected PDF, download error). Someone should
+  look: ask the vendor for a new copy.
 
 Each email is handled **once**: its Internet Message-ID is kept, and an email moved back into
 the inbox is only moved out again.
